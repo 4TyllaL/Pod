@@ -113,6 +113,8 @@ pub struct Runtime {
     /// Último relógio monotônico informado pelo shell.
     now_ms: u64,
     shared: SharedData,
+    /// Tema "Pontos": os widgets que têm `dot_view` a usam no lugar de `tile_view`.
+    dots: bool,
 }
 
 impl Runtime {
@@ -137,6 +139,7 @@ impl Runtime {
             quote_subs: BTreeMap::new(),
             now_ms: 0,
             shared: SharedData::default(),
+            dots: false,
         }
     }
 
@@ -222,6 +225,7 @@ impl Runtime {
     fn insert(&mut self, id: WidgetId, type_id: &WidgetTypeId, widget: Box<dyn Widget>) {
         let mut widget = widget;
         widget.set_shared(&self.shared);
+        widget.set_dots(self.dots);
         let generation = self.next_generation;
         self.next_generation += 1;
         self.instances.insert(
@@ -416,8 +420,21 @@ impl Runtime {
         Ok(inst.widget.view(available))
     }
 
+    /// Liga ou desliga o tema "Pontos" para as instâncias atuais e futuras.
+    pub fn set_dots(&mut self, on: bool) {
+        self.dots = on;
+        for inst in self.instances.values_mut() {
+            inst.widget.set_dots(on);
+        }
+    }
+
     pub fn tile_view(&self, id: WidgetId, ctx: &ViewCtx) -> Result<Option<View>, RuntimeError> {
         let inst = self.instances.get(&id).ok_or(RuntimeError::UnknownInstance(id))?;
+        if self.dots {
+            if let Some(v) = inst.widget.dot_view(ctx) {
+                return Ok(Some(v));
+            }
+        }
         // Formatos largos: só quem tem layout próprio os recebe; os demais desenham o de 2 colunas
         // com a mesma altura, esticado.
         let mut c = *ctx;

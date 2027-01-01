@@ -43,7 +43,7 @@ pub fn create(restore: Option<&Snapshot>) -> Result<Box<dyn Widget>, WidgetError
             return Err(WidgetError::UnsupportedVersion { found: s.version, supported: STATE_VERSION });
         }
     }
-    Ok(Box::new(Music { media: Reading::Waiting, shape: Shape::S2X1, stopped: false }))
+    Ok(Box::new(Music { media: Reading::Waiting, shape: Shape::S2X1, stopped: false, dots: false }))
 }
 
 /// O que o widget sabe da sessão: ainda não leu, nada tocando, ou uma faixa.
@@ -58,6 +58,8 @@ struct Music {
     media: Reading,
     shape: Shape,
     stopped: bool,
+    /// Tema "Pontos": todos os formatos mostram progresso (em passos).
+    dots: bool,
 }
 
 fn text(s: &str, style: TextStyle, role: Role, align: Align) -> Node {
@@ -247,7 +249,165 @@ fn track(shape: Shape, s: &MediaSnapshot) -> Node {
     }
 }
 
+/// Passos do progresso no tema "Pontos": só uma mudança de passo pede quadro novo.
+const DOT_STEPS: f32 = 40.0;
+
+fn dot_step(s: &MediaSnapshot) -> Option<u32> {
+    s.progress().map(|p| (p * DOT_STEPS) as u32)
+}
+
+/// Música em pontos: capa redonda como um disco, progresso em pontos e um único botão laranja.
+fn dots_for(shape: Shape, media: &Reading) -> View {
+    use super::dkit;
+    use pod_model::dots::{self, Dot, Icon};
+    use pod_model::view::Tone;
+
+    let small = shape == Shape::S1X1;
+    // Círculo no 1×1, pílula nos de uma linha, cartão nos demais.
+    let round = shape.rows == 1;
+    let s = match media {
+        Reading::Track(s) => s,
+        other => {
+            let msg = if *other == Reading::Waiting { "lendo\u{2026}" } else { "Nada tocando" };
+            let note = |p: f32| dkit::icon(Icon::Note, p, Role::Primary, if small { msg } else { "" });
+            let root = if small {
+                Node::column(0.0, 0.0, vec![note(4.5)]).centered()
+            } else if round {
+                Node::row(12.0, 22.0, vec![note(3.6), text(msg, TextStyle::Label, Role::Secondary, Align::Start)])
+            } else {
+                Node::column(16.0, 14.0, vec![note(7.0), text(msg, TextStyle::Label, Role::Secondary, Align::Center)]).centered()
+            };
+            return View::new(root.fill()).on_dots(Tone::Paper, round);
+        }
+    };
+    let title = if s.title.trim().is_empty() { "Sem t\u{ed}tulo" } else { s.title.trim() };
+    let sub = subtitle(&s.artist, "");
+    let sub = if sub.is_empty() { s.app.clone() } else { sub };
+    let spoken = format!("{} de {}", format_clock(s.position_secs), format_clock(s.duration_secs));
+    let disc = |d: f32| {
+        cover_node(s, d, d / 2.0).unwrap_or_else(|| {
+            // No 1×1 o botão fica por cima: o disco vai liso, sem nota aparecendo pelas bordas.
+            let note = if small && s.can_play_pause { vec![] } else { vec![dkit::icon(Icon::Note, d / 18.0, Role::Primary, "")] };
+            let inner = Node::column(0.0, 0.0, note).centered().fill();
+            Node::plate(Fill::Plain, d / 2.0, 0.0, inner).size(Len::Fixed(d), Len::Fixed(d))
+        })
+    };
+    let (toggle, toggle_label) = if s.status == MediaStatus::Playing { (G_PAUSE, "Pausar") } else { (G_PLAY, "Tocar") };
+    let controls = |big: f32, gap: f32| {
+        let mut row = Vec::new();
+        if s.can_prev {
+            row.push(dkit::round_button(PREV.0, G_PREV, "Anterior", big - 4.0, false));
+        }
+        if s.can_play_pause {
+            row.push(dkit::round_button(PLAY.0, toggle, toggle_label, big, true));
+        }
+        if s.can_next {
+            row.push(dkit::round_button(NEXT.0, G_NEXT, "Pr\u{f3}xima", big - 4.0, false));
+        }
+        Node::row(gap, 0.0, row)
+    };
+    let line = |count: usize, dot: f32| match s.progress() {
+        Some(p) => Node::dot_line(dots::track(p, count, Dot::Accent), dot, spoken.clone()),
+        None => Node::spacer().size(Len::Fill(1), Len::Fixed(dot)),
+    };
+    // O disco com o progresso em volta.
+    let record = |size: f32, cover: f32| {
+        let mut layers = vec![disc(cover)];
+        if let Some(p) = s.progress() {
+            let dot = if size > 120.0 { 5.0 } else { 3.6 };
+            layers.insert(0, Node::dot_ring(dots::track(p, DOT_STEPS as usize, Dot::Accent), dot, size, spoken.clone()));
+        }
+        layers
+    };
+    let gap = |h: f32| Node::spacer().size(Len::Fixed(1.0), Len::Fixed(h));
+    let root = if small {
+        let mut layers = record(79.0, 62.0);
+        if s.can_play_pause {
+            layers.push(dkit::round_button(PLAY.0, toggle, &format!("{toggle_label}: {title}"), 30.0, true));
+        }
+        Node::column(0.0, 0.0, vec![Node::layers(layers)]).centered()
+    } else if round {
+        let mut info = vec![
+            text(title, TextStyle::Label, Role::Primary, Align::Start),
+            text(&sub, TextStyle::Caption, Role::Secondary, Align::Start),
+        ];
+        if shape.cols >= 3 {
+            info.extend([gap(7.0), line(28, 3.6)]);
+            Node::row(16.0, 7.0, vec![disc(74.0), dkit::side(1.0, info), controls(36.0, 8.0), dkit::tail(6.0)])
+        } else {
+            info.extend([gap(2.0), line(14, 3.0), gap(4.0), controls(26.0, 5.0)]);
+            Node::row(10.0, 7.0, vec![disc(74.0), dkit::side(0.0, info), dkit::tail(8.0)])
+        }
+    } else {
+        let clock = |pitch: f32, max_w: f32| {
+            vec![
+                dkit::digits(&format_clock(s.position_secs), pitch, max_w, Role::Primary, ""),
+                text(&format!("de {}", format_clock(s.duration_secs)), TextStyle::Caption, Role::Secondary, Align::Start),
+            ]
+        };
+        let timed = s.progress().is_some();
+        if shape.cols >= 3 {
+            let mut info = vec![
+                dkit::wrapped(title, TextStyle::Title, Role::Primary, Align::Start, 2),
+                text(&subtitle(&s.artist, &s.album), TextStyle::Body, Role::Secondary, Align::Start),
+                Node::spacer(),
+            ];
+            if timed {
+                info.push(Node::row(8.0, 0.0, clock(2.5, 62.0)).size(Len::Fill(1), Len::Auto));
+                info.push(gap(7.0));
+            }
+            info.push(controls(38.0, 10.0));
+            Node::row(20.0, 14.0, vec![Node::layers(record(160.0, 132.0)), Node::column(3.0, 6.0, info).size(Len::Fill(1), Len::Fill(1))])
+        } else {
+            let mut top = vec![Node::layers(record(86.0, 68.0))];
+            if timed {
+                top.push(dkit::side(5.0, clock(2.5, 58.0)));
+            }
+            Node::column(0.0, 14.0, vec![
+                Node::row(14.0, 0.0, top).size(Len::Fill(1), Len::Auto),
+                Node::spacer(),
+                text(title, TextStyle::Label, Role::Primary, Align::Start),
+                text(&sub, TextStyle::Caption, Role::Secondary, Align::Start),
+                Node::spacer(),
+                controls(32.0, 8.0),
+            ])
+        }
+    };
+    View::new(root.fill()).on_dots(Tone::Paper, round)
+}
+
+/// Estados da Música que a galeria precisa mostrar além da demonstração.
+pub(crate) fn dot_states(shape: Shape) -> Vec<(&'static str, View)> {
+    let long = MediaSnapshot {
+        title: "Concerto para viol\u{e3}o e orquestra em r\u{e9} maior".into(),
+        artist: "Orquestra Sinf\u{f4}nica do Estado de S\u{e3}o Paulo".into(),
+        album: "Ao vivo".into(),
+        app: "Spotify".into(),
+        status: MediaStatus::Paused,
+        can_prev: true,
+        can_next: true,
+        can_play_pause: true,
+        position_secs: Some(4210),
+        duration_secs: Some(5025),
+        cover: None,
+    };
+    let bare = MediaSnapshot { title: "R\u{e1}dio".into(), artist: String::new(), album: String::new(), can_prev: false, can_next: false, position_secs: None, duration_secs: None, ..long.clone() };
+    vec![
+        ("music-long", dots_for(shape, &Reading::Track(long))),
+        ("music-bare", dots_for(shape, &Reading::Track(bare))),
+        ("music-idle", dots_for(shape, &Reading::Nothing)),
+    ]
+}
+
 impl Widget for Music {
+    fn set_dots(&mut self, on: bool) {
+        self.dots = on;
+    }
+
+    fn dot_view(&self, ctx: &ViewCtx) -> Option<View> {
+        Some(dots_for(ctx.shape, &self.media))
+    }
+
     fn handle(&mut self, event: &Event) -> Outcome {
         if self.stopped {
             return Outcome::none();
@@ -265,6 +425,9 @@ impl Widget for Music {
                 // A posição muda a cada segundo, mas só o 2×2 mostra progresso: nos outros formatos
                 // só uma mudança de faixa ou de estado gera quadro.
                 let visible_change = match (&self.media, &next) {
+                    (Reading::Track(a), Reading::Track(b)) if self.dots => {
+                        !a.same_track(b) || (self.shape.rows > 1 && a != b) || dot_step(a) != dot_step(b)
+                    }
                     (Reading::Track(a), Reading::Track(b)) => !a.same_track(b) || (self.shape == Shape::S2X2 && a != b),
                     _ => true,
                 };
@@ -367,7 +530,7 @@ mod tests {
 
     #[test]
     fn subscribes_to_media_and_stop_unsubscribes_and_forgets_the_track() {
-        let mut w = Music { media: Reading::Waiting, shape: Shape::S2X1, stopped: false };
+        let mut w = Music { media: Reading::Waiting, shape: Shape::S2X1, stopped: false, dots: false };
         assert_eq!(w.handle(&Event::Started { now_ms: 0 }).effects, vec![Effect::Media(true)]);
         w.handle(&media(Some(demo())));
         assert_eq!(w.stop(StopReason::Removed), vec![Effect::Media(false)]);
@@ -378,7 +541,7 @@ mod tests {
 
     #[test]
     fn buttons_become_media_commands() {
-        let mut w = Music { media: Reading::Track(demo()), shape: Shape::S2X1, stopped: false };
+        let mut w = Music { media: Reading::Track(demo()), shape: Shape::S2X1, stopped: false, dots: false };
         for (id, cmd) in [(PREV, MediaCommand::Previous), (PLAY, MediaCommand::PlayPause), (NEXT, MediaCommand::Next)] {
             let o = w.handle(&Event::Clicked { button: id });
             assert_eq!(o.effects, vec![Effect::MediaCommand(cmd)]);
@@ -394,9 +557,9 @@ mod tests {
             s.position_secs = Some(p);
             media(Some(s))
         };
-        let mut small = Music { media: Reading::Track(demo()), shape: Shape::S2X1, stopped: false };
+        let mut small = Music { media: Reading::Track(demo()), shape: Shape::S2X1, stopped: false, dots: false };
         assert_eq!(small.handle(&tick(95)), Outcome::none(), "2x1 ignora a posicao");
-        let mut big = Music { media: Reading::Track(demo()), shape: Shape::S2X2, stopped: false };
+        let mut big = Music { media: Reading::Track(demo()), shape: Shape::S2X2, stopped: false, dots: false };
         assert_eq!(big.handle(&tick(95)).invalidate, Invalidation::CONTENT, "2x2 mostra o progresso");
         // Mudar de faixa ou pausar redesenha em qualquer formato.
         let mut paused = demo();
@@ -404,6 +567,14 @@ mod tests {
         assert_eq!(small.handle(&media(Some(paused))).invalidate, Invalidation::CONTENT);
         assert_eq!(small.handle(&media(None)).invalidate, Invalidation::CONTENT, "parou de tocar");
         assert_eq!(small.handle(&media(None)), Outcome::none(), "igual ao anterior");
+    }
+
+    #[test]
+    fn in_dots_the_small_formats_redraw_only_when_a_dot_changes() {
+        let tick = |p: u32| media(Some(MediaSnapshot { position_secs: Some(p), ..demo() }));
+        let mut w = Music { media: Reading::Track(demo()), shape: Shape::S2X1, stopped: false, dots: true };
+        assert_eq!(w.handle(&tick(95)), Outcome::none(), "mesmo ponto aceso");
+        assert_eq!(w.handle(&tick(110)).invalidate, Invalidation::CONTENT, "acendeu o pr\u{f3}ximo");
     }
 
     #[test]
@@ -496,7 +667,7 @@ mod tests {
                 }
             }
         }
-        let w = Music { media: Reading::Waiting, shape: Shape::S2X1, stopped: false };
+        let w = Music { media: Reading::Waiting, shape: Shape::S2X1, stopped: false, dots: false };
         assert!(w.tile_view(&ctx(Shape::S2X1)).is_some());
     }
 

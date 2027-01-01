@@ -24,6 +24,7 @@ const CMD_EDIT: usize = 5;
 const CMD_INTERNET: usize = 6;
 const CMD_AUTOSTART: usize = 7;
 const CMD_PERF: usize = 8;
+const CMD_DOTS: usize = 9;
 const CMD_NOTE_BASE: usize = 100;
 const CMD_WIDGET_BASE: usize = 1000;
 
@@ -161,6 +162,7 @@ fn show_menu(shell: &Rc<Shell>, control: HWND) {
                 Item::action(CMD_AUTOSTART, "Iniciar com o Windows").checked(crate::autostart::enabled()),
                 Item::action(CMD_PERF, "Modo desempenho (esconder em tela cheia)").checked(shell.perf_mode()),
                 Item::separator(),
+                Item::action(CMD_DOTS, "Tema Pontos").checked(shell.dots()),
                 Item::action(CMD_GLASS, "Vidro (transl\u{fa}cido)").checked(shell.glass()),
                 Item::action(CMD_INTERNET, "Widgets de internet").checked(shell.internet()),
             ],
@@ -181,6 +183,7 @@ fn run_command(shell: &Rc<Shell>, notes: &[(pod_model::ids::WidgetId, String, bo
         CMD_NEW => shell.new_note(),
         CMD_TOGGLE_ALL => shell.toggle_hidden_all(),
         CMD_GLASS => shell.toggle_glass(),
+        CMD_DOTS => shell.toggle_dots(),
         CMD_EDIT => shell.set_editing(!shell.editing()),
         CMD_INTERNET => shell.toggle_internet(),
         CMD_PERF => shell.toggle_perf_mode(),

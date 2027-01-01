@@ -225,6 +225,64 @@ impl Widget for Calendar {
         Some(View::new(root.fill()))
     }
 
+    /// A data como protagonista. A trilha são os dias do mês, com hoje em laranja. Os formatos altos e o
+    /// 4×2 mantêm a grade do mês (o conteúdo do estilo padrão) sobre a superfície escura.
+    fn dot_view(&self, ctx: &ViewCtx) -> Option<View> {
+        use super::dkit;
+        use pod_model::dots;
+        use pod_model::view::Tone;
+
+        let t = &ctx.time;
+        let today = Date::from_time(t);
+        let weekday = ptbr::weekday_short(t.weekday);
+        let month = ptbr::month_short(t.month);
+        let day = t.day.to_string();
+        let spoken = format!("{}, {} de {}", ptbr::weekday_long(t.weekday), t.day, ptbr::month_long(t.month));
+        let days = month_grid(t.year, t.month).iter().flatten().filter(|d| **d != 0).count();
+        let strip = |dot: f32| Node::dot_line(dots::steps(t.day as usize - 1, days), dot, "");
+        let root = if ctx.shape == Shape::S1X1 {
+            Node::column(6.0, 0.0, vec![
+                dkit::digits(weekday, 2.0, 40.0, Role::Accent, ""),
+                dkit::digits(&day, 4.0, 60.0, Role::Primary, &spoken),
+                dkit::digits(month, 2.0, 40.0, Role::Secondary, ""),
+            ])
+            .centered()
+        } else if ctx.shape == Shape::S2X2 {
+            Node::column(0.0, 18.0, vec![
+                Node::row(0.0, 0.0, vec![
+                    dkit::digits(weekday, 3.0, 80.0, Role::Accent, ""),
+                    Node::spacer().size(Len::Fill(1), Len::Fixed(1.0)),
+                    dkit::digits(month, 3.0, 80.0, Role::Secondary, ""),
+                ])
+                .size(Len::Fill(1), Len::Auto),
+                Node::spacer(),
+                Node::column(0.0, 0.0, vec![dkit::digits(&day, 11.0, 124.0, Role::Primary, &spoken)]).centered().size(Len::Fill(1), Len::Auto),
+                Node::spacer(),
+                strip(3.4),
+            ])
+        } else if ctx.shape.rows == 1 {
+            let (when, what) = match self.shared.next_event(today) {
+                Some(e) if e.date == today => ("Hoje".to_string(), e.title.clone()),
+                Some(e) => (format!("{:02}/{:02}", e.date.day, e.date.month), e.title.clone()),
+                None => (String::new(), "Sem eventos pr\u{f3}ximos".to_string()),
+            };
+            let mut kids = vec![Node::row(6.0, 0.0, vec![
+                dkit::digits(weekday, 2.0, 44.0, Role::Accent, ""),
+                dkit::digits(month, 2.0, 44.0, Role::Secondary, ""),
+            ])];
+            if when.is_empty() {
+                kids.push(dkit::wrapped(&what, TextStyle::Caption, Role::Secondary, Align::Start, 2));
+            } else {
+                kids.push(dkit::words(&what, TextStyle::Label, Role::Primary, Align::Start));
+                kids.push(dkit::words(&when, TextStyle::Caption, Role::Secondary, Align::Start));
+            }
+            Node::row(16.0, 16.0, vec![dkit::digits(&day, 6.0, 66.0, Role::Primary, &spoken), dkit::side(5.0, kids)])
+        } else {
+            return self.tile_view(ctx).map(|v| v.on_dots(Tone::Ink, false));
+        };
+        Some(View::new(root.fill()).on_dots(Tone::Ink, ctx.shape == Shape::S1X1))
+    }
+
     fn menu_items(&self) -> Vec<MenuItem> {
         vec![item(CMD_EDIT, "Editar eventos\u{2026}", false, None)]
     }

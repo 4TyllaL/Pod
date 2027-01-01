@@ -91,6 +91,8 @@ pub struct Shell {
     theme_override: Cell<Option<Mode>>,
     /// Preferência "vidro" (opt-in, durável em `preferences.glass`).
     glass: Cell<bool>,
+    /// Preferência "tema Pontos" (opt-in, durável em `preferences.dots`).
+    dots: Cell<bool>,
     /// Um aplicativo está em foco: os cartões esmaecem (como os widgets de desktop do macOS).
     app_focused: Cell<bool>,
     /// Esmaecimento atual (0..1) e a animação em curso até `mute_target`.
@@ -175,6 +177,7 @@ impl Shell {
             theme: RefCell::new(sysinfo::system_theme()),
             theme_override: Cell::new(None),
             glass: Cell::new(false),
+            dots: Cell::new(false),
             app_focused: Cell::new(false),
             mute_now: Cell::new(0.0),
             mute_from: Cell::new(0.0),
@@ -282,6 +285,8 @@ impl Shell {
 
     pub fn attach_session(&self, session: Session) {
         self.glass.set(session.bool_pref(crate::storage::session::PREF_GLASS));
+        self.dots.set(session.bool_pref(crate::storage::session::PREF_DOTS));
+        self.runtime.borrow_mut().set_dots(self.dots.get());
         self.internet.set(session.bool_pref(crate::storage::session::PREF_INTERNET));
         self.perf_mode.set(!session.bool_pref(crate::storage::session::PREF_KEEP_IN_FULLSCREEN));
         self.app_focused.set(host::app_in_foreground());
@@ -1507,6 +1512,26 @@ impl Shell {
             s.set_bool_pref(crate::storage::session::PREF_GLASS, on);
         }
         self.refresh_theme();
+        self.mark_changed();
+    }
+
+    pub fn dots(&self) -> bool {
+        self.dots.get()
+    }
+
+    /// Liga/desliga o tema "Pontos", grava a preferência e redesenha os cartões. Não mexe no estado dos
+    /// widgets: desligar devolve o estilo macOS como estava.
+    pub fn toggle_dots(&self) {
+        let on = !self.dots.get();
+        self.dots.set(on);
+        if let Some(s) = self.session.borrow_mut().as_mut() {
+            s.set_bool_pref(crate::storage::session::PREF_DOTS, on);
+        }
+        self.runtime.borrow_mut().set_dots(on);
+        let all: Vec<HWND> = self.windows.borrow().values().copied().collect();
+        for h in all {
+            host::invalidate_tile_if_changed(h);
+        }
         self.mark_changed();
     }
 

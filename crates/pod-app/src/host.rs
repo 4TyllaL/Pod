@@ -196,6 +196,8 @@ struct Window {
     hits: Vec<(LocalId, pod_model::layout::Rect)>,
     /// Última view de cartão desenhada: base do diff que evita quadros sem mudança.
     last_view: Option<pod_model::view::View>,
+    /// Silhueta redonda (círculo ou pílula) da última view: a região da janela acompanha.
+    full_round: bool,
     /// Posições dos elementos no último desenho, para hit testing de cliques.
     placed: Vec<Placed>,
     /// Só existe para widgets cuja view tem campo de texto (Quick Notes, M4).
@@ -666,6 +668,7 @@ pub unsafe fn create_window(
         accent_index,
         hits: Vec::new(),
         last_view: None,
+        full_round: false,
         placed: Vec::new(),
         editor: None,
         field: None,
@@ -1539,6 +1542,14 @@ unsafe fn apply_region(hwnd: HWND, dpi: u32) {
         return;
     }
     let scale = dpi as f32 / 96.0;
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if state(hwnd).is_some_and(|w| w.full_round) {
+        // 1 px de folga em volta: a região não tem suavização e cortaria a borda da curva.
+        let d = w.min(h) + 2;
+        let rgn = CreateRoundRectRgn(-1, -1, w + 2, h + 2, d, d);
+        SetWindowRgn(hwnd, Some(rgn), true);
+        return;
+    }
     let radius = if state(hwnd).is_some_and(|w| w.chrome == Chrome::Tile) {
         crate::render::TILE_RADIUS_DIP
     } else {
@@ -1630,6 +1641,10 @@ unsafe fn paint_tile(hwnd: HWND) {
     let theme = shell.theme();
     let laid = pod_model::layout::layout(&view, LRect::new(0.0, 0.0, w_dip, h_dip), &crate::render::DwMeasure(&gfx));
     let mut lost = false;
+    let reshaped = state(hwnd).is_some_and(|w| std::mem::replace(&mut w.full_round, view.full_round()) != view.full_round());
+    if reshaped {
+        apply_region(hwnd, dpi);
+    }
     if let Some(w) = state(hwnd) {
         w.last_view = Some(view.clone());
         if view.root.has_marquee() {

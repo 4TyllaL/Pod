@@ -21,13 +21,17 @@
 
 <p align="center"><sub>Cartões reais do motor, renderizados offscreen com dados de demonstração (<code>Pod.exe --gallery</code>). Também há o <a href="docs/screenshots/widgets-light.png">tema claro</a>.</sub></p>
 
+<p align="center"><img src="docs/screenshots/widgets-dots.png" alt="Clima, bateria, calendário, música, água e relógio no tema Pontos" width="760"></p>
+
+<p align="center"><sub>Tema <b>Pontos</b>, opcional: bandeja → <b>Ajustes</b> → <b>Tema Pontos</b>.</sub></p>
+
 ## Destaques
 
 - **Camada de área de trabalho.** Os cartões ficam sempre atrás dos aplicativos e não roubam o foco ao clicar; arrastam e encaixam numa grade, e redimensionam pelas bordas.
 - **Quase 40 widgets.** Relógio, calendário, sistema (anéis concêntricos), música, clima, timers, lembretes e mais, além de notas de texto.
 - **Visual estilo macOS.** Material liso, cantos arredondados, tema claro/escuro/alto contraste, capa de música tingindo o cartão e vidro translúcido opcional.
 - **Modo de edição.** Galeria na base da tela (por categoria; clique ou arraste), selos "−" para remover, espaços "+" tracejados para escolher o lugar e "Restaurar padrão" com confirmação.
-- **Menu da bandeja próprio.** Cantos arredondados, ícones e submenus; em **Ajustes**: iniciar com o Windows, modo desempenho, vidro e widgets de internet.
+- **Menu da bandeja próprio.** Cantos arredondados, ícones e submenus; em **Ajustes**: iniciar com o Windows, modo desempenho, vidro, tema Pontos e widgets de internet.
 - **Leve por padrão.** Esconde os cartões sob apps em tela cheia (modo desempenho) e só pede o que o widget precisa.
 - **Persistência segura.** Gravação atômica com geração anterior, recuperação automática e arquivo preservado em `recovery`.
 - **Privado.** Sem conta, sem telemetria. Widgets de internet (Clima, Notícias, GitHub, Bolsa) ficam **desligados** até você ligar.

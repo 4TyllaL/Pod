@@ -32,6 +32,7 @@ pub mod timer;
 pub mod water;
 pub mod weather;
 pub mod worldclock;
+pub mod dkit;
 pub mod tkit;
 pub mod time_progress;
 
