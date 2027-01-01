@@ -213,3 +213,14 @@ no cartão não são alcançáveis; a acessibilidade dos botões depende do `Inv
 Atualização (mesma data): verificado também o **modo de edição** e o **menu da bandeja** com os cartões sem ativação (resultados idênticos aos de antes da mudança).
 Nota de código: os cartões **não têm selo "−" nem alça**; excluir é pelo menu do botão direito (sem confirmação para widgets sem conteúdo) e o tamanho muda
 puxando as bordas.
+
+## 15. Tema "Pontos" (opcional, 01/01/2027)
+
+Segundo visual, ligado em **Ajustes → Tema Pontos**. O estilo macOS continua sendo o padrão.
+
+- **Um protagonista por cartão.** O dado principal vai em numerais de pontos (fonte própria, 5×7, em `pod_model::dots`); nomes e legendas continuam em Segoe UI.
+- **Três tintas.** Papel `#F5F5F2`, preto `#141416` e o laranja da NTStudio `#FF6A33`, sempre com texto preto por cima. Sobre papel, o laranja de desenho é `#D94814` e o de texto `#B53C10`, para manter 3:1 e 4,5:1.
+- **O laranja marca uma coisa só:** agora (hora ou dia atual), a ação principal ou um alerta (bateria baixa). Não decora.
+- **Silhuetas.** Círculo no 1×1, pílula nas formas largas de Bateria, Água e Música, cartão arredondado no resto. A janela acompanha a silhueta, inclusive na área de clique.
+- **Superfície fixa por widget,** independente do tema claro/escuro e do vidro. O alto contraste do Windows sempre vence.
+- **Alcance.** Clima, Relógio, Calendário, Bateria, Água e Música implementam `Widget::dot_view`; quem não implementa mantém o visual padrão. O Calendário 2×2 troca a grade do mês pela data grande; a grade fica no 2×3, 2×4, 4×2 e 4×4.

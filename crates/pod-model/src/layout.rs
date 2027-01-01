@@ -103,6 +103,10 @@ fn natural(n: &Node, max_w: f32, m: &dyn TextMeasure) -> (f32, f32) {
             (w + 2.0 * BUTTON_PAD_X, BUTTON_H)
         }
         Kind::TextField { .. } => (FIELD_W, FIELD_H),
+        Kind::Dots { grid, pitch, .. } => (grid.cols as f32 * pitch, grid.rows as f32 * pitch),
+        Kind::DotLine { dot, .. } => (0.0, *dot),
+        Kind::DotRing { size, .. } => (*size, *size),
+        Kind::Tap { face, .. } => natural(face, max_w, m),
         Kind::Chart { .. } => (0.0, 40.0),
         Kind::Image { .. } => (0.0, 0.0),
         Kind::Item { label, detail, .. } => {
@@ -155,6 +159,7 @@ fn place(n: &Node, rect: Rect, m: &dyn TextMeasure, out: &mut Vec<Laid>) {
             };
             place(child, Rect::new(inner.x, inner.y, w, h), m, out);
         }
+        Kind::Tap { face, .. } => place(face, rect, m, out),
         _ => {}
     }
 }
@@ -239,7 +244,7 @@ pub fn button_rects(view: &View, laid: &[Laid]) -> Vec<(crate::widget::LocalId, 
     fn walk(n: &Node, laid: &[Laid], idx: &mut usize, out: &mut Vec<(crate::widget::LocalId, Rect)>) {
         let Some(l) = laid.get(*idx) else { return };
         *idx += 1;
-        if let Kind::Button { id, .. } | Kind::Check { id, .. } | Kind::Item { id, .. } = &n.kind {
+        if let Kind::Button { id, .. } | Kind::Check { id, .. } | Kind::Item { id, .. } | Kind::Tap { id, .. } = &n.kind {
             out.push((*id, l.rect));
         }
         for c in n.children() {

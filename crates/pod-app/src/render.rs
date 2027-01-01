@@ -10,7 +10,8 @@ use windows_numerics::Vector2;
 use crate::gfx::{display_font_family, ui_font_family, Gfx};
 use crate::ui::theme::{self, Rgb, Theme};
 use pod_model::layout::{Laid, Rect, TextMeasure};
-use pod_model::view::{Align, Fill, Kind, Node, Role, TextStyle, View, VisualKind};
+use pod_model::dots::Dot;
+use pod_model::view::{Align, Fill, Kind, Node, Role, Surface, TextStyle, View, VisualKind};
 
 pub const TILE_RADIUS_DIP: f32 = 22.0;
 const ICON_FONT: windows::core::PCWSTR = w!("Segoe MDL2 Assets");
@@ -128,9 +129,12 @@ pub struct PaintStyle<'a> {
 
 /// Fundo do cartão: superfície arredondada (gradiente sutil) e contorno fino.
 pub fn paint_tile_background(ctx: &ID2D1DeviceContext, size: (f32, f32), st: &PaintStyle) -> Result<()> {
+    paint_surface(ctx, size, TILE_RADIUS_DIP, st)
+}
+
+fn paint_surface(ctx: &ID2D1DeviceContext, size: (f32, f32), r: f32, st: &PaintStyle) -> Result<()> {
     let (w, h) = size;
     let th = st.theme;
-    let r = TILE_RADIUS_DIP;
     unsafe {
         // Superfície limpa (estilo macOS): só o gradiente sutil do tema, sem lavagem do acento.
         let (top, bottom) = (th.surface_top, th.surface_bottom);
@@ -185,6 +189,89 @@ fn polar(cx: f32, cy: f32, radius: f32, turns: f32) -> Vector2 {
     Vector2 { X: cx + radius * a.sin(), Y: cy - radius * a.cos() }
 }
 
+/// Diâmetro do ponto em relação ao passo da matriz.
+const DOT_FILL: f32 = 0.84;
+
+/// Abaixo de 4 px de passo a suavização apaga o ponto: ele engorda até quase encostar no vizinho, para o
+/// texto pequeno continuar legível em telas de 100%.
+fn dot_fill(step_px: f32) -> f32 {
+    DOT_FILL + 0.26 * ((4.0 - step_px) / 2.0).clamp(0.0, 1.0)
+}
+
+/// Arredondamento para a grade de pixels do alvo.
+struct Px(f32);
+
+impl Px {
+    fn of(ctx: &ID2D1DeviceContext) -> Self {
+        let (mut x, mut y) = (96.0f32, 96.0f32);
+        unsafe { ctx.GetDpi(&mut x, &mut y) };
+        Self((x / 96.0).max(0.1))
+    }
+    fn whole(&self, v: f32) -> f32 {
+        (v * self.0).round() / self.0
+    }
+    fn half(&self, v: f32) -> f32 {
+        ((v * self.0 * 2.0).round() / 2.0).max(1.0) / self.0
+    }
+}
+
+/// Pincéis dos três estados de um ponto.
+struct DotInks {
+    on: ID2D1SolidColorBrush,
+    accent: ID2D1SolidColorBrush,
+    dim: ID2D1SolidColorBrush,
+}
+
+impl DotInks {
+    fn new(ctx: &ID2D1DeviceContext, st: &PaintStyle, role: Role) -> Result<Self> {
+        let ink = st.theme.role_rgb(role, st.accent);
+        let dim = if st.theme.mode == theme::Mode::HighContrast { 0.35 } else { 0.17 };
+        unsafe {
+            Ok(Self {
+                on: ctx.CreateSolidColorBrush(&col(ink, 1.0), None)?,
+                accent: ctx.CreateSolidColorBrush(&col(st.theme.dot_mark.unwrap_or(st.accent), 1.0), None)?,
+                dim: ctx.CreateSolidColorBrush(&col(ink, dim), None)?,
+            })
+        }
+    }
+
+    fn dot(&self, ctx: &ID2D1DeviceContext, d: Dot, c: Vector2, r: f32) {
+        let brush = match d {
+            Dot::Off => return,
+            Dot::Dim => &self.dim,
+            Dot::On => &self.on,
+            Dot::Accent => &self.accent,
+        };
+        unsafe { ctx.FillEllipse(&D2D1_ELLIPSE { point: c, radiusX: r, radiusY: r }, brush) };
+    }
+}
+
+/// Raio do cartão em DIP: o padrão, ou metade do menor lado nas silhuetas redondas.
+pub fn tile_radius(size: (f32, f32), full_round: bool) -> f32 {
+    if full_round {
+        size.0.min(size.1) / 2.0
+    } else {
+        TILE_RADIUS_DIP
+    }
+}
+
+/// Cartão completo: superfície (a do tema ou a do "Pontos") e conteúdo.
+pub fn paint_tile(ctx: &ID2D1DeviceContext, gfx: &Gfx, size: (f32, f32), view: &View, laid: &[Laid], st: &PaintStyle) -> Result<()> {
+    match view.surface {
+        Surface::Theme => {
+            paint_tile_background(ctx, size, st)?;
+            paint_view(ctx, gfx, view, laid, st)
+        }
+        Surface::Dots { tone, full } => {
+            let th = st.theme.clone().dots(tone);
+            let accent = th.accent(0);
+            let st = PaintStyle { theme: &th, accent };
+            paint_surface(ctx, size, tile_radius(size, full), &st)?;
+            paint_view(ctx, gfx, view, laid, &st)
+        }
+    }
+}
+
 /// Desenha a view já posicionada (`laid` em pré-ordem, igual à travessia da árvore).
 pub fn paint_view(ctx: &ID2D1DeviceContext, gfx: &Gfx, view: &View, laid: &[Laid], st: &PaintStyle) -> Result<()> {
     let mut idx = 0usize;
@@ -232,10 +319,23 @@ fn paint_node(
                     }
                     return Ok(());
                 }
+                if *fill == Fill::Signal {
+                    let rr = D2D1_ROUNDED_RECT { rect: rect_f(&rc), radiusX: *radius, radiusY: *radius };
+                    if th.mode == theme::Mode::HighContrast {
+                        ctx.FillRoundedRectangle(&rr, &brush(th.surface_top, 1.0)?);
+                        ctx.DrawRoundedRectangle(&rr, &brush(th.text, 1.0)?, 1.5, None);
+                    } else {
+                        ctx.FillRoundedRectangle(&rr, &brush(th.signal(), 1.0)?);
+                    }
+                    for c in n.children() {
+                        paint_node(ctx, gfx, c, laid, idx, st)?;
+                    }
+                    return Ok(());
+                }
                 let (c, a) = match fill {
                     Fill::Plain => (th.text, if th.mode == theme::Mode::Dark { 0.07 } else { 0.05 }),
                     Fill::Accent => (st.accent, 0.18),
-                    Fill::Identity | Fill::Gradient { .. } => (st.accent, 1.0),
+                    Fill::Identity | Fill::Signal | Fill::Gradient { .. } => (st.accent, 1.0),
                 };
                 ctx.FillRoundedRectangle(
                     &D2D1_ROUNDED_RECT { rect: rect_f(&rc), radiusX: *radius, radiusY: *radius },
@@ -576,7 +676,36 @@ fn paint_node(
                 }
                 ctx.PopAxisAlignedClip();
             }
-            Kind::Stack { .. } | Kind::Layers { .. } | Kind::Spacer | Kind::TextField { .. } => {}
+            Kind::Dots { grid, pitch, role, .. } => {
+                // Passo em meio pixel e origem no pixel: os pontos saem iguais entre si em 100%.
+                let px = Px::of(ctx);
+                let step = px.half(*pitch);
+                let r = step * dot_fill(step * px.0) / 2.0;
+                let (gw, gh) = (grid.cols as f32 * step, grid.rows as f32 * step);
+                let (x0, y0) = (px.whole(rc.x + (rc.w - gw) / 2.0), px.whole(rc.y + (rc.h - gh) / 2.0));
+                let inks = DotInks::new(ctx, st, *role)?;
+                for y in 0..grid.rows {
+                    for x in 0..grid.cols {
+                        inks.dot(ctx, grid.get(x, y), Vector2 { X: x0 + (x as f32 + 0.5) * step, Y: y0 + (y as f32 + 0.5) * step }, r);
+                    }
+                }
+            }
+            Kind::DotLine { cells, dot, .. } => {
+                let inks = DotInks::new(ctx, st, Role::Primary)?;
+                let step = if cells.len() > 1 { (rc.w - dot) / (cells.len() - 1) as f32 } else { 0.0 };
+                for (i, d) in cells.iter().enumerate() {
+                    inks.dot(ctx, *d, Vector2 { X: rc.x + dot / 2.0 + i as f32 * step, Y: rc.y + rc.h / 2.0 }, dot / 2.0);
+                }
+            }
+            Kind::DotRing { cells, dot, .. } => {
+                let inks = DotInks::new(ctx, st, Role::Primary)?;
+                let (cx, cy) = (rc.x + rc.w / 2.0, rc.y + rc.h / 2.0);
+                let radius = (rc.w.min(rc.h) - dot) / 2.0;
+                for (i, d) in cells.iter().enumerate() {
+                    inks.dot(ctx, *d, polar(cx, cy, radius, i as f32 / cells.len() as f32), dot / 2.0);
+                }
+            }
+            Kind::Stack { .. } | Kind::Layers { .. } | Kind::Spacer | Kind::TextField { .. } | Kind::Tap { .. } => {}
         }
     }
     for c in n.children() {

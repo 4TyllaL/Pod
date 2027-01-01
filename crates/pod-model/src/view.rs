@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::dots::{Dot, DotGrid, MAX_CELLS};
 use crate::image::{ImageData, MAX_IMAGES};
 use crate::widget::LocalId;
 
@@ -105,6 +106,8 @@ pub enum Fill {
     Accent,
     /// Cor da identidade do widget (vem do tema/instância).
     Identity,
+    /// Laranja cheio do tema "Pontos" (conteúdo em `Role::OnFill`).
+    Signal,
     /// Degradê fixo de cima para baixo (cartões com cor de marca, como o News do Dockn't).
     Gradient { top: [u8; 3], bottom: [u8; 3] },
 }
@@ -146,6 +149,15 @@ pub enum Kind {
     /// Uma linha que corre da direita para a esquerda (letreiro de manchetes). Para no "reduzir movimento".
     Marquee { text: String, style: TextStyle, role: Role },
     Visual { kind: VisualKind, size: f32 },
+    /// Matriz de pontos (numerais, ícones, colunas): `pitch` é o passo entre pontos. `label` é o que o
+    /// leitor de tela anuncia (vazio = decorativa).
+    Dots { grid: DotGrid, pitch: f32, role: Role, label: String },
+    /// Trilha horizontal de pontos distribuída por toda a largura; `dot` é o diâmetro.
+    DotLine { cells: Vec<Dot>, dot: f32, label: String },
+    /// Anel de pontos, do topo em sentido horário; `dot` é o diâmetro.
+    DotRing { cells: Vec<Dot>, dot: f32, size: f32, label: String },
+    /// Área clicável com um desenho qualquer por cima; `label` é o nome acessível.
+    Tap { id: LocalId, label: String, face: Box<Node> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -220,6 +232,18 @@ impl Node {
     pub fn image(data: Arc<ImageData>, size: f32, radius: f32, label: impl Into<String>) -> Self {
         Self::new(Kind::Image { data, radius, label: label.into() }).size(Len::Fixed(size), Len::Fixed(size))
     }
+    pub fn dots(grid: DotGrid, pitch: f32, role: Role, label: impl Into<String>) -> Self {
+        Self::new(Kind::Dots { grid, pitch, role, label: label.into() })
+    }
+    pub fn dot_line(cells: Vec<Dot>, dot: f32, label: impl Into<String>) -> Self {
+        Self::new(Kind::DotLine { cells, dot, label: label.into() }).size(Len::Fill(1), Len::Auto)
+    }
+    pub fn dot_ring(cells: Vec<Dot>, dot: f32, size: f32, label: impl Into<String>) -> Self {
+        Self::new(Kind::DotRing { cells, dot, size, label: label.into() })
+    }
+    pub fn tap(id: LocalId, label: impl Into<String>, w: f32, h: f32, face: Node) -> Self {
+        Self::new(Kind::Tap { id, label: label.into(), face: Box::new(face.fill()) }).size(Len::Fixed(w), Len::Fixed(h))
+    }
     pub fn divider() -> Self {
         Self::new(Kind::Divider).size(Len::Fill(1), Len::Auto)
     }
@@ -235,15 +259,36 @@ impl Node {
     pub fn children(&self) -> &[Node] {
         match &self.kind {
             Kind::Stack { children, .. } | Kind::Layers { children } => children,
-            Kind::Plate { child, .. } => std::slice::from_ref(child.as_ref()),
+            Kind::Plate { child, .. } | Kind::Tap { face: child, .. } => std::slice::from_ref(child.as_ref()),
             _ => &[],
         }
     }
 }
 
+/// Cor da superfície no tema "Pontos".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Branco quente.
+    Paper,
+    /// Quase preto.
+    Ink,
+    /// Vermelho.
+    Signal,
+}
+
+/// Material e silhueta do cartão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    /// O do tema atual, com os cantos padrão.
+    Theme,
+    /// Tema "Pontos"; `full` arredonda até o fim (círculo nos quadrados, pílula nos largos).
+    Dots { tone: Tone, full: bool },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct View {
     pub root: Node,
+    pub surface: Surface,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,7 +304,18 @@ pub enum ViewError {
 
 impl View {
     pub fn new(root: Node) -> Self {
-        Self { root }
+        Self { root, surface: Surface::Theme }
+    }
+
+    /// A mesma view sobre uma superfície do tema "Pontos".
+    pub fn on_dots(mut self, tone: Tone, full: bool) -> Self {
+        self.surface = Surface::Dots { tone, full };
+        self
+    }
+
+    /// A silhueta é um círculo ou uma pílula?
+    pub fn full_round(&self) -> bool {
+        matches!(self.surface, Surface::Dots { full: true, .. })
     }
 
     pub fn node_count(&self) -> usize {
@@ -364,6 +420,27 @@ impl View {
                     }
                     finite(*radius, "radius")?;
                     acc.text += label.len();
+                }
+                Kind::Dots { grid, pitch, label, .. } => {
+                    if !grid.is_valid() {
+                        return Err(ViewError::BadNumber("dot grid"));
+                    }
+                    finite(*pitch, "pitch")?;
+                    acc.text += label.len();
+                }
+                Kind::DotLine { cells, dot, label } | Kind::DotRing { cells, dot, label, .. } => {
+                    if cells.len() > MAX_CELLS {
+                        return Err(ViewError::BadNumber("dot cells"));
+                    }
+                    finite(*dot, "dot")?;
+                    if let Kind::DotRing { size, .. } = &n.kind {
+                        finite(*size, "size")?;
+                    }
+                    acc.text += label.len();
+                }
+                Kind::Tap { id, label, .. } => {
+                    acc.text += label.len();
+                    acc.ids.push(id.0);
                 }
                 Kind::Spacer | Kind::Divider | Kind::Layers { .. } => {}
             }

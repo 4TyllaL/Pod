@@ -231,6 +231,146 @@ fn ready(shape: Shape, place: &str, r: &WeatherReport) -> Node {
     }
 }
 
+/// Desenho em pontos da condição (o mesmo agrupamento de `describe_code`).
+fn dot_icon(code: u8, is_day: bool) -> pod_model::dots::Icon {
+    use pod_model::dots::Icon;
+    match describe_code(code, is_day).1 {
+        "\u{2600}" => Icon::Sun,
+        "\u{263e}" => Icon::Moon,
+        "\u{26c5}" => Icon::PartlyCloudy,
+        "\u{2602}" => Icon::Rain,
+        "\u{2744}" => Icon::Snow,
+        "\u{26a1}" => Icon::Storm,
+        _ => Icon::Cloud,
+    }
+}
+
+/// Cartão em pontos: a temperatura num disco laranja e as próximas horas em colunas de pontos.
+fn dots_for(shape: Shape, state: &WeatherState) -> View {
+    use super::dkit;
+    use pod_model::dots::{self, Dot, Icon};
+    use pod_model::view::{Fill, Tone};
+
+    let WeatherState::Ready { place, report: r } = state else {
+        let (main, hint, ask) = message(state);
+        if shape == Shape::S1X1 {
+            let root = Node::column(7.0, 0.0, vec![
+                dkit::icon(Icon::Cloud, 2.5, Role::Primary, ""),
+                text(&short_label(state), TextStyle::Caption, Role::Secondary, Align::Center).size(Len::Fixed(66.0), Len::Auto),
+            ]);
+            return View::new(root.centered().fill()).on_dots(Tone::Paper, true);
+        }
+        let tall = shape.rows > 1;
+        let align = if tall { Align::Center } else { Align::Start };
+        let mut kids = vec![text(&main, TextStyle::Label, Role::Primary, align)];
+        if ask {
+            kids.push(dkit::pill(SET_CITY, "Definir cidade", "Definir cidade", 108.0, 26.0));
+        } else if !hint.is_empty() {
+            kids.push(dkit::wrapped(hint, TextStyle::Caption, Role::Secondary, align, 3));
+        }
+        let root = if tall {
+            kids.insert(0, dkit::icon(Icon::Cloud, 4.0, Role::Primary, ""));
+            Node::column(10.0, 16.0, kids).centered()
+        } else {
+            Node::row(12.0, 12.0, vec![dkit::icon(Icon::Cloud, 2.5, Role::Primary, ""), dkit::side(5.0, kids)])
+        };
+        return View::new(root.fill()).on_dots(Tone::Paper, false);
+    };
+
+    let desc = describe_code(r.code, r.is_day).0;
+    let temp = format_temp(r.temp_c);
+    let city = place.split(',').next().unwrap_or(place).trim();
+    let spoken = format!("{temp}, {desc}");
+    let sky = dot_icon(r.code, r.is_day);
+    let range = format!("\u{2191}{}  \u{2193}{}", format_temp(r.hi_c), format_temp(r.lo_c));
+    if shape == Shape::S1X1 {
+        let root = Node::column(8.0, 0.0, vec![dkit::icon(sky, 2.0, Role::Primary, ""), dkit::digits(&temp, 3.5, 62.0, Role::Primary, &spoken)]);
+        return View::new(root.centered().fill()).on_dots(Tone::Signal, true);
+    }
+    let disc = |d: f32, pitch: f32| {
+        let inner = Node::column(0.0, 0.0, vec![dkit::digits(&temp, pitch, d * 0.78, Role::OnFill, &spoken)]).centered().fill();
+        Node::plate(Fill::Signal, d / 2.0, 0.0, inner).size(Len::Fixed(d), Len::Fixed(d))
+    };
+    let hours = |n: usize, rows: usize, pitch: f32| {
+        let pts: Vec<_> = r.hourly.iter().take(n).collect();
+        let (lo, hi) = pts.iter().fold((f32::MAX, f32::MIN), |(a, b), h| (a.min(h.temp_c), b.max(h.temp_c)));
+        let cols = pts
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                // Escala relativa ao período: a hora mais fria ainda acende dois pontos.
+                let f = if hi - lo < 0.5 { 0.5 } else { (h.temp_c - lo) / (hi - lo) };
+                let level = 2 + (f * (rows - 2) as f32).round() as usize;
+                let (lit, role) = if i == 0 { (Dot::Accent, Role::Accent) } else { (Dot::On, Role::Secondary) };
+                Node::column(0.0, 0.0, vec![
+                    Node::dots(dots::column(level, rows, lit), pitch, Role::Primary, ""),
+                    Node::spacer().size(Len::Fixed(1.0), Len::Fixed(4.0)),
+                    text(&format!("{:02}h", h.hour), TextStyle::Caption, role, Align::Center),
+                    text(&format_temp(h.temp_c), TextStyle::Caption, Role::Primary, Align::Center),
+                ])
+                .centered()
+                .size(Len::Fill(1), Len::Auto)
+            })
+            .collect::<Vec<_>>();
+        if cols.is_empty() {
+            return text("Previs\u{e3}o por hora indispon\u{ed}vel", TextStyle::Caption, Role::Secondary, Align::Center);
+        }
+        Node::row(0.0, 0.0, cols).size(Len::Fill(1), Len::Auto)
+    };
+    let about = |pitch: f32| {
+        dkit::side(1.0, vec![
+            dkit::icon(sky, pitch, Role::Primary, ""),
+            Node::spacer().size(Len::Fixed(1.0), Len::Fixed(4.0)),
+            text(city, TextStyle::Label, Role::Primary, Align::Start),
+            text(&range, TextStyle::Caption, Role::Secondary, Align::Start),
+        ])
+    };
+    let root = if shape.cols >= 3 && shape.rows == 1 {
+        Node::row(12.0, 11.0, vec![disc(66.0, 3.0), about(2.0).size(Len::Fixed(84.0), Len::Auto), hours(6, 6, 5.0)])
+    } else if shape.cols >= 3 {
+        Node::column(0.0, 18.0, vec![
+            Node::row(14.0, 0.0, vec![
+                disc(72.0, 3.5),
+                dkit::side(2.0, vec![
+                    text(city, TextStyle::Title, Role::Primary, Align::Start),
+                    text(desc, TextStyle::Body, Role::Secondary, Align::Start),
+                    text(&range, TextStyle::Caption, Role::Secondary, Align::Start),
+                ]),
+                dkit::icon(sky, 4.5, Role::Primary, ""),
+            ])
+            .size(Len::Fill(1), Len::Auto),
+            Node::spacer(),
+            hours(6, 7, 5.5),
+        ])
+    } else if shape.rows > 1 {
+        Node::column(0.0, 14.0, vec![
+            Node::row(12.0, 0.0, vec![disc(70.0, 3.5), about(2.5)]).size(Len::Fill(1), Len::Auto),
+            Node::spacer(),
+            hours(5, 8, 5.5),
+        ])
+    } else {
+        Node::row(14.0, 11.0, vec![disc(66.0, 3.0), about(2.0)])
+    };
+    View::new(root.fill()).on_dots(Tone::Paper, false)
+}
+
+/// Condições que a galeria precisa mostrar além da demonstração.
+pub(crate) fn dot_states(shape: Shape) -> Vec<(&'static str, View)> {
+    let of = |place: &str, temp_c: f32, code: u8, is_day: bool| {
+        let hour = |i: u8| pod_model::net::HourPoint { hour: (21 + i) % 24, temp_c: temp_c - (i as f32 - 2.0).abs(), code, is_day };
+        let report = WeatherReport { temp_c, feels_c: temp_c, humidity: 60, wind_kmh: 8.0, code, is_day, hi_c: temp_c + 2.0, lo_c: temp_c - 4.0, hourly: (0..6).map(hour).collect() };
+        dots_for(shape, &WeatherState::Ready { place: place.to_string(), report })
+    };
+    vec![
+        ("weather-rain", of("S\u{e3}o Jos\u{e9} do Rio Preto, Brasil", 19.0, 61, true)),
+        ("weather-snow", of("Montreal, Canad\u{e1}", -18.0, 73, true)),
+        ("weather-storm", of("Bel\u{e9}m, Brasil", 25.0, 95, true)),
+        ("weather-sun", of("Cuiab\u{e1}, Brasil", 41.0, 0, true)),
+        ("weather-moon", of("Ushuaia, Argentina", 3.0, 0, false)),
+        ("weather-cloud", of("Curitiba, Brasil", 0.0, 3, true)),
+    ]
+}
+
 impl Weather {
     fn ask_city(&self) -> Outcome {
         Outcome {
@@ -286,6 +426,10 @@ impl Widget for Weather {
 
     fn tile_view(&self, ctx: &ViewCtx) -> Option<View> {
         Some(view_for(ctx.shape, &self.state))
+    }
+
+    fn dot_view(&self, ctx: &ViewCtx) -> Option<View> {
+        Some(dots_for(ctx.shape, &self.state))
     }
 
     fn menu_items(&self) -> Vec<MenuItem> {

@@ -159,6 +159,81 @@ impl Widget for Clock {
         Some(View::new(root.fill()))
     }
 
+    /// Hora em numerais de pontos. A trilha embaixo são as 24 horas do dia, com a atual em laranja.
+    fn dot_view(&self, ctx: &ViewCtx) -> Option<View> {
+        use super::dkit;
+        use pod_model::dots;
+        use pod_model::view::{Axis, Len, Tone};
+
+        let t = &ctx.time;
+        let st = self.settings;
+        let time = digital_text(t, st.h24, false, false);
+        let spoken = format!("{}, {}", digital_text(t, st.h24, st.seconds, true), date_long(t));
+        let weekday = ptbr::weekday_short(t.weekday);
+        if ctx.shape == Shape::S1X1 {
+            // Os 60 minutos da hora em volta.
+            let ring = Node::dot_ring(dots::steps(t.minute as usize, 60), 2.6, 79.0, "");
+            let root = Node::layers(vec![ring, dkit::digits(&time, 2.5, 62.0, Role::Primary, &spoken)]);
+            return Some(View::new(Node::column(0.0, 0.0, vec![root]).centered().fill()).on_dots(Tone::Ink, true));
+        }
+        let mut extra = Vec::new();
+        if st.seconds {
+            extra.push(format!("{:02}", t.second));
+        }
+        if !st.h24 {
+            extra.push(if t.hour < 12 { "AM" } else { "PM" }.to_string());
+        }
+        let extra = extra.join(" ");
+        let hours = |dot: f32| Node::dot_line(dots::steps(t.hour as usize, 24), dot, "");
+        let date = format!("{} {}", t.day, ptbr::month_short(t.month));
+        let w = ctx.shape.size_dip().w;
+        let wide = ctx.shape.cols >= 3;
+        let root = if ctx.shape.rows == 1 {
+            let (pitch, small, room) = if wide { (6.0, 3.0, 130.0) } else { (4.5, 2.0, 36.0) };
+            // Segundos ou AM/PM, quando ligados, ocupam o lugar do dia.
+            let second = if !extra.is_empty() { extra } else if wide { date } else { t.day.to_string() };
+            let right = Node::new(Kind::Stack {
+                axis: Axis::Column,
+                gap: if wide { 5.0 } else { 4.0 },
+                pad: 0.0,
+                main: Align::Start,
+                cross: Align::End,
+                children: vec![dkit::digits(weekday, small, room, Role::Accent, ""), dkit::digits(&second, small, room, Role::Secondary, "")],
+            });
+            Node::column(11.0, if wide { 16.0 } else { 14.0 }, vec![
+                Node::row(0.0, 0.0, vec![
+                    dkit::digits(&time, pitch, w - 72.0, Role::Primary, &spoken),
+                    Node::spacer().size(Len::Fill(1), Len::Fixed(1.0)),
+                    right,
+                ])
+                .size(Len::Fill(1), Len::Auto),
+                hours(if wide { 5.0 } else { 3.6 }),
+            ])
+            .centered()
+        } else {
+            let mut foot = vec![hours(if wide { 6.0 } else if extra.is_empty() { 4.0 } else { 2.6 })];
+            if !extra.is_empty() {
+                foot.push(dkit::digits(&extra, 2.0, 60.0, Role::Secondary, ""));
+            }
+            let small = if wide { 3.5 } else { 2.5 };
+            Node::column(0.0, if wide { 22.0 } else { 18.0 }, vec![
+                Node::row(0.0, 0.0, vec![
+                    dkit::digits(weekday, small, 90.0, Role::Accent, ""),
+                    Node::spacer().size(Len::Fill(1), Len::Fixed(1.0)),
+                    dkit::digits(&date, small, 150.0, Role::Secondary, ""),
+                ])
+                .size(Len::Fill(1), Len::Auto),
+                Node::spacer(),
+                Node::column(0.0, 0.0, vec![dkit::digits(&time, if wide { 12.0 } else { 6.0 }, w - 36.0, Role::Primary, &spoken)])
+                    .centered()
+                    .size(Len::Fill(1), Len::Auto),
+                Node::spacer(),
+                Node::row(10.0, 0.0, foot).size(Len::Fill(1), Len::Auto),
+            ])
+        };
+        Some(View::new(root.fill()).on_dots(Tone::Ink, false))
+    }
+
     fn menu_items(&self) -> Vec<MenuItem> {
         vec![
             MenuItem { id: CMD_H24, label: "Formato de 24 horas".into(), checked: self.settings.h24, group: None },

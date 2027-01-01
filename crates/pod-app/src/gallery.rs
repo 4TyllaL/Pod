@@ -267,10 +267,74 @@ pub fn themes() -> [(&'static str, Theme); 7] {
     ]
 }
 
+/// Casos do tema "Pontos": os widgets que têm `dot_view`, em todos os formatos.
+pub fn dot_cases() -> Vec<Case> {
+    const SIZES: [Shape; 5] = [Shape::S1X1, Shape::S2X1, Shape::S2X2, Shape::S4X1, Shape::S4X2];
+    let list: [(&str, WidgetTypeId, Option<&'static str>, &[Shape]); 11] = [
+        ("weather", widgets::weather::TYPE_ID, Some(r#"{"city":"Recife"}"#), &SIZES),
+        ("weather-nocity", widgets::weather::TYPE_ID, None, &SIZES),
+        ("clock", widgets::clock::TYPE_ID, None, &SIZES),
+        ("clock-12h-seconds", widgets::clock::TYPE_ID, Some(r#"{"h24":false,"seconds":true}"#), &SIZES),
+        ("calendar", widgets::calendar::TYPE_ID, None, &SIZES),
+        ("calendar", widgets::calendar::TYPE_ID, None, &[Shape::S2X3, Shape::S2X4, Shape::S4X4]),
+        ("battery", widgets::system::BATTERY, None, &SIZES),
+        ("water", widgets::water::TYPE_ID, Some(r#"{"goal_ml":2000,"glass_ml":250,"day":null,"drunk_ml":1250}"#), &SIZES),
+        ("water-done", widgets::water::TYPE_ID, Some(r#"{"goal_ml":1500,"glass_ml":500,"day":null,"drunk_ml":1500}"#), &SIZES),
+        ("water-max", widgets::water::TYPE_ID, Some(r#"{"goal_ml":3500,"glass_ml":150,"day":null,"drunk_ml":9950}"#), &SIZES),
+        ("music", widgets::music::TYPE_ID, None, &SIZES),
+    ];
+    list.into_iter()
+        .flat_map(|(label, type_id, state, shapes)| {
+            shapes.iter().map(move |s| Case { name: format!("dots-{label}-{}", s.key()), type_id: type_id.clone(), state, shape: *s })
+        })
+        .collect()
+}
+
+/// O tema "Pontos" inteiro: os casos de demonstração e os estados que eles não alcançam.
+pub fn dot_tiles() -> Vec<(Option<View>, Case)> {
+    let mut all: Vec<_> = dot_cases().into_iter().map(|c| (dot_view_of(&c), c)).collect();
+    for shape in [Shape::S1X1, Shape::S2X1, Shape::S2X2, Shape::S4X1, Shape::S4X2] {
+        let states = [
+            (widgets::weather::TYPE_ID, widgets::weather::dot_states(shape)),
+            (widgets::system::BATTERY, widgets::system::dot_states(shape)),
+            (widgets::music::TYPE_ID, widgets::music::dot_states(shape)),
+        ];
+        for (type_id, views) in states {
+            for (label, view) in views {
+                all.push((Some(view), Case { name: format!("dots-{label}-{}", shape.key()), type_id: type_id.clone(), state: None, shape }));
+            }
+        }
+    }
+    all
+}
+
+/// Temas de um caso. O "Pontos" traz as próprias superfícies e não muda com claro, escuro ou vidro.
+fn themes_for(case: &Case) -> Vec<(&'static str, Theme)> {
+    let dots = case.name.starts_with("dots-");
+    themes().into_iter().filter(|(n, _)| !dots || matches!(*n, "dark" | "muted-dark" | "hc")).collect()
+}
+
+/// Tudo o que a galeria desenha.
+fn tiles() -> Vec<(Option<View>, Case)> {
+    let mut all: Vec<_> = cases().into_iter().map(|c| (view_of(&c), c)).collect();
+    all.extend(dot_tiles());
+    all
+}
+
 /// Constrói a view do caso com o tempo de demonstração.
 pub fn view_of(case: &Case) -> Option<View> {
+    build_view(case, false)
+}
+
+/// A mesma coisa com o tema "Pontos" ligado.
+pub fn dot_view_of(case: &Case) -> Option<View> {
+    build_view(case, true)
+}
+
+fn build_view(case: &Case, dots: bool) -> Option<View> {
     let mut rt = crate::runtime::Runtime::new(Box::new(crate::runtime::RandomIds::new()));
     widgets::register_all(&mut rt);
+    rt.set_dots(dots);
     let snap = case.state.map(|d| Snapshot { version: 1, data: d.to_string() });
     let id = rt.create(&case.type_id, snap.as_ref()).ok()?;
     rt.mount(id).ok()?;
@@ -309,8 +373,7 @@ pub fn render_view(gfx: &Gfx, view: &View, shape: Shape, theme: &Theme, accent_i
     let st = PaintStyle { theme, accent: theme.accent(accent_index) };
     let laid = layout(view, Rect::new(0.0, 0.0, size.w, size.h), &DwMeasure(gfx));
     render_custom(gfx, size.w, size.h, |ctx| {
-        render::paint_tile_background(ctx, (size.w, size.h), &st)?;
-        render::paint_view(ctx, gfx, view, &laid, &st)
+        render::paint_tile(ctx, gfx, (size.w, size.h), view, &laid, &st)
     })
 }
 
@@ -432,12 +495,12 @@ pub fn run(dir: &Path) -> std::result::Result<(), String> {
     let gfx = Gfx::new(true).map_err(|e| format!("WARP: {e}"))?;
     let mut hashes = String::new();
     let mut log = String::new();
-    for case in cases() {
-        let Some(view) = view_of(&case) else {
+    for (view, case) in tiles() {
+        let Some(view) = view else {
             let _ = writeln!(log, "{}: sem view", case.name);
             continue;
         };
-        for (tname, theme) in themes() {
+        for (tname, theme) in themes_for(&case) {
             let key = format!("{}-{tname}", case.name);
             match render_view(&gfx, &view, case.shape, &theme, widgets::accent_for(&case.type_id).unwrap_or(0)) {
                 Ok(img) => {
@@ -517,9 +580,9 @@ mod tests {
     fn visual_regression_matches_the_golden_hashes() {
         let gfx = Gfx::new(true).expect("WARP");
         let mut got = String::new();
-        for case in cases() {
-            let view = view_of(&case).expect("view");
-            for (tname, theme) in themes() {
+        for (view, case) in tiles() {
+            let view = view.expect("view");
+            for (tname, theme) in themes_for(&case) {
                 let key = format!("{}-{tname}", case.name);
                 let img = render_view(&gfx, &view, case.shape, &theme, widgets::accent_for(&case.type_id).unwrap_or(0)).expect(&key);
                 assert_eq!(img.rgba[3], 0, "{key}: canto (0,0) deveria ser transparente");
@@ -540,6 +603,39 @@ mod tests {
         let want = std::fs::read_to_string(&path).expect("tests/golden/gallery-hashes.txt");
         let diff: Vec<&str> = got.lines().filter(|l| !want.lines().any(|w| w == *l)).collect();
         assert!(diff.is_empty(), "visual mudou em {} casos, p.ex. {:?}", diff.len(), &diff[..diff.len().min(3)]);
+    }
+
+    /// No tema "Pontos" nada sai do cartão, e nas silhuetas redondas os botões e textos ficam inteiros
+    /// dentro da curva (medido com as fontes reais).
+    #[test]
+    fn dot_views_fit_their_silhouette() {
+        use pod_model::view::Kind;
+        fn flat<'a>(n: &'a Node, out: &mut Vec<&'a Node>) {
+            out.push(n);
+            n.children().iter().for_each(|c| flat(c, out));
+        }
+        let gfx = Gfx::new(true).expect("WARP");
+        for (v, c) in dot_tiles() {
+            let v = v.expect("view");
+            assert_eq!(v.validate(), Ok(()), "{}", c.name);
+            assert_ne!(v.surface, pod_model::view::Surface::Theme, "{}: superf\u{ed}cie do tema", c.name);
+            let sz = c.shape.size_dip();
+            let laid = layout(&v, Rect::new(0.0, 0.0, sz.w, sz.h), &DwMeasure(&gfx));
+            let mut nodes = Vec::new();
+            flat(&v.root, &mut nodes);
+            let radius = render::tile_radius((sz.w, sz.h), v.full_round());
+            for (n, l) in nodes.iter().zip(&laid) {
+                assert!(laid[0].rect.contains(&l.rect), "{}: {:?} fora: {:?}", c.name, n.kind, l.rect);
+                if !matches!(n.kind, Kind::Tap { .. } | Kind::Dots { .. }) {
+                    continue;
+                }
+                for (x, y) in [(l.rect.x, l.rect.y), (l.rect.right(), l.rect.y), (l.rect.x, l.rect.bottom()), (l.rect.right(), l.rect.bottom())] {
+                    let dx = (radius - x).max(x - (sz.w - radius)).max(0.0);
+                    let dy = (radius - y).max(y - (sz.h - radius)).max(0.0);
+                    assert!(dx.hypot(dy) <= radius, "{}: {:?} cortado pela curva", c.name, n.kind);
+                }
+            }
+        }
     }
 
     #[test]

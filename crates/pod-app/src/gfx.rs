@@ -442,8 +442,7 @@ impl Surface {
             self.ctx.SetDpi(p.dpi as f32, p.dpi as f32);
             self.ctx.BeginDraw();
             self.ctx.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
-            let drawn = crate::render::paint_tile_background(&self.ctx, size, &st)
-                .and_then(|_| crate::render::paint_view(&self.ctx, gfx, p.view, p.laid, &st))
+            let drawn = crate::render::paint_tile(&self.ctx, gfx, size, p.view, p.laid, &st)
                 .and_then(|_| {
                     // Sem selo de excluir nem alça: excluir fica no menu do botão direito e o tamanho
                     // muda puxando as bordas do cartão.

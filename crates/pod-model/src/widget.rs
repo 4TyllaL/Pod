@@ -264,6 +264,13 @@ pub trait Widget {
     fn tile_view(&self, _ctx: &ViewCtx) -> Option<View> {
         None
     }
+    /// View do cartão no tema "Pontos". `None` = o widget não tem uma e usa `tile_view`. Recebe o
+    /// formato real (inclusive os de 3 e 4 colunas).
+    fn dot_view(&self, _ctx: &ViewCtx) -> Option<View> {
+        None
+    }
+    /// O tema "Pontos" foi ligado ou desligado (o runtime avisa também ao criar a instância).
+    fn set_dots(&mut self, _on: bool) {}
     /// Itens de menu específicos do widget (ajustes por instância).
     fn menu_items(&self) -> Vec<MenuItem> {
         Vec::new()

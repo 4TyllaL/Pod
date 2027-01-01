@@ -86,6 +86,12 @@ pub fn fmt_ml(ml: u32) -> String {
     format!("{} L", t.replace('.', ","))
 }
 
+/// Litros sem unidade para os numerais em pontos: "0", "0,75", "1,25", "2".
+fn liters_short(ml: u32) -> String {
+    let s = format!("{:.2}", ml as f64 / 1000.0);
+    s.trim_end_matches('0').trim_end_matches('.').replace('.', ",")
+}
+
 impl Water {
     fn frac(&self) -> f32 {
         (self.s.drunk_ml as f32 / self.s.goal_ml as f32).clamp(0.0, 1.0)
@@ -209,6 +215,73 @@ impl Widget for Water {
             .centered(),
         };
         Some(View::new(root.fill()))
+    }
+
+    fn dot_view(&self, ctx: &ViewCtx) -> Option<View> {
+        use super::dkit;
+        use pod_model::dots::{self, Dot};
+
+        let liters = liters_short(self.s.drunk_ml);
+        let goal = format!("de {}", fmt_ml(self.s.goal_ml));
+        let add = format!("+{}", self.s.glass_ml);
+        let add_label = format!("Beber um copo de {}", fmt_ml(self.s.glass_ml));
+        let done = self.s.drunk_ml >= self.s.goal_ml;
+        let spoken = format!("\u{c1}gua: {} de {}", fmt_ml(self.s.drunk_ml), fmt_ml(self.s.goal_ml));
+        let ring = |size: f32, c: Node| dkit::ring(self.frac(), size, Dot::On, spoken.clone(), c);
+        let undo = |d: f32| dkit::round_button(UNDO, "\u{2212}", "Desfazer \u{fa}ltimo copo", d, false);
+        let status = if done { "Meta batida".to_string() } else { goal };
+        let root = if ctx.shape == Shape::S1X1 {
+            Node::column(0.0, 0.0, vec![ring(
+                78.0,
+                Node::column(5.0, 0.0, vec![dkit::digits(&liters, 2.5, 52.0, Role::Primary, ""), dkit::pill(ADD, &add, &add_label, 40.0, 18.0)]).centered(),
+            )])
+            .centered()
+        } else if ctx.shape.rows == 1 && ctx.shape.cols >= 3 {
+            Node::row(16.0, 26.0, vec![
+                dkit::digits(&liters, 5.0, 100.0, Role::Primary, ""),
+                dkit::side(10.0, vec![
+                    dkit::heading("\u{c1}gua", &status),
+                    Node::dot_line(dots::track(self.frac(), 16, Dot::On), 4.6, spoken.clone()),
+                ]),
+                Node::row(6.0, 0.0, vec![dkit::pill(ADD, &add, &add_label, 54.0, 32.0), undo(32.0)]),
+            ])
+        } else if ctx.shape.rows == 1 {
+            Node::row(11.0, 7.0, vec![
+                ring(dkit::RING_ROW, dkit::digits(&liters, 2.5, 50.0, Role::Primary, "")),
+                dkit::side(2.0, vec![
+                    dkit::words("\u{c1}gua", TextStyle::Label, Role::Primary, Align::Start),
+                    dkit::words(&status, TextStyle::Caption, Role::Secondary, Align::Start),
+                    Node::spacer().size(Len::Fixed(1.0), Len::Fixed(3.0)),
+                    Node::row(5.0, 0.0, vec![dkit::pill(ADD, &add, &add_label, 46.0, 24.0), undo(24.0)]),
+                ]),
+                dkit::tail(6.0),
+            ])
+        } else {
+            let wide = ctx.shape.cols >= 3;
+            let mut inner = vec![
+                dkit::digits(&liters, 5.0, 112.0, Role::Primary, ""),
+                dkit::words(if wide { "litros" } else { &status }, TextStyle::Caption, Role::Secondary, Align::Center).size(Len::Fixed(110.0), Len::Auto),
+            ];
+            if !wide {
+                inner.push(Node::row(6.0, 0.0, vec![dkit::pill(ADD, &format!("{add} ml"), &add_label, 74.0, 26.0), undo(26.0)]));
+            }
+            let big = ring(dkit::RING_BIG, Node::column(8.0, 0.0, inner).centered());
+            if wide {
+                Node::row(24.0, 10.0, vec![
+                    big,
+                    dkit::side(4.0, vec![
+                        dkit::words("\u{c1}gua", TextStyle::Title, Role::Primary, Align::Start),
+                        dkit::words(&status, TextStyle::Body, Role::Secondary, Align::Start),
+                        Node::spacer().size(Len::Fixed(1.0), Len::Fixed(8.0)),
+                        Node::row(8.0, 0.0, vec![dkit::pill(ADD, &format!("{add} ml"), &add_label, 84.0, 32.0), undo(32.0)]),
+                    ]),
+                    dkit::tail(24.0),
+                ])
+            } else {
+                Node::column(0.0, 0.0, vec![big]).centered()
+            }
+        };
+        Some(View::new(root.fill()).on_dots(pod_model::view::Tone::Ink, true))
     }
 
     fn menu_items(&self) -> Vec<MenuItem> {

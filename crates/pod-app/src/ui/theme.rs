@@ -12,6 +12,11 @@ pub type Rgb = [u8; 3];
 /// continuar legível sobre fundo totalmente branco ou totalmente preto (testado).
 const GLASS_ALPHA_LIGHT: f32 = 0.86;
 const GLASS_ALPHA_DARK: f32 = 0.93;
+/// O laranja do tema "Pontos" é o da NTStudio (`--accent`), sempre com texto preto por cima. Sobre papel a
+/// marca usa os dois tons mais fundos: um para desenho (3:1) e outro para texto (4,5:1).
+const DOT_ORANGE: Rgb = [0xFF, 0x6A, 0x33];
+const DOT_ORANGE_DEEP: Rgb = [0xD9, 0x48, 0x14];
+const DOT_ORANGE_TEXT: Rgb = [0xB5, 0x3C, 0x10];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -43,6 +48,8 @@ pub struct Theme {
     /// Acentos por nota e a cor do texto sobre um acento cheio (botões, anel de foco).
     pub accents: [Rgb; 4],
     pub on_accent: Rgb,
+    /// Cor dos pontos de destaque; só existe no tema "Pontos".
+    pub dot_mark: Option<Rgb>,
 }
 
 pub fn lin(c: u8) -> f64 {
@@ -122,6 +129,7 @@ impl Theme {
             (Up, _) => [0x3D, 0xE0, 0x6B],
             (Down, _) => [0xFF, 0x55, 0x55],
             (OnFill, Mode::HighContrast) => self.text,
+            (OnFill, _) if self.dot_mark.is_some() => self.on_accent,
             (OnFill, _) => [0xFF, 0xFF, 0xFF],
             (OnFillDim, Mode::HighContrast) => self.text,
             (OnFillDim, _) => [0xD6, 0xD6, 0xE0],
@@ -190,6 +198,7 @@ impl Theme {
             header_tint_alpha: 0.10,
             accents: [[0x2F, 0x5B, 0xB8], [0xB4, 0x42, 0x32], [0x23, 0x70, 0x4F], [0x6A, 0x45, 0xB5]],
             on_accent: [0xFF, 0xFF, 0xFF],
+            dot_mark: None,
         }
     }
 
@@ -209,6 +218,7 @@ impl Theme {
             header_tint_alpha: 0.12,
             accents: [[0x86, 0xA9, 0xF7], [0xF3, 0x93, 0x82], [0x6C, 0xCB, 0xA0], [0xBC, 0xA3, 0xF4]],
             on_accent: [0x12, 0x14, 0x19],
+            dot_mark: None,
         }
     }
 
@@ -230,6 +240,7 @@ impl Theme {
             header_tint_alpha: 0.0,
             accents: [highlight; 4],
             on_accent: highlight_text,
+            dot_mark: None,
         }
     }
 
@@ -256,6 +267,40 @@ impl Theme {
         }
         self.border_alpha = 0.22;
         self
+    }
+
+    /// Tokens do tema "Pontos" para uma superfície: preto, branco e um único laranja. É o cartão que
+    /// escolhe entre papel e tinta, não o modo claro/escuro do Windows. Conserva o esmaecimento em
+    /// curso; o alto contraste continua com as cores do sistema.
+    pub fn dots(mut self, tone: pod_model::view::Tone) -> Self {
+        use pod_model::view::Tone;
+        if self.mode == Mode::HighContrast {
+            return self;
+        }
+        const INK: Rgb = [0x12, 0x12, 0x14];
+        let mute = self.mute;
+        let (mode, surface, text, secondary, accent, mark, border_alpha) = match tone {
+            Tone::Paper => (Mode::Light, [0xF5, 0xF5, 0xF2], INK, [0x5E, 0x5E, 0x63], DOT_ORANGE_TEXT, DOT_ORANGE_DEEP, 0.07),
+            Tone::Ink => (Mode::Dark, [0x14, 0x14, 0x16], [0xF6, 0xF6, 0xF3], [0xA3, 0xA3, 0xA9], DOT_ORANGE, DOT_ORANGE, 0.09),
+            Tone::Signal => (Mode::Light, mix_gray(DOT_ORANGE, mute), INK, [0x2A, 0x1A, 0x14], INK, INK, 0.0),
+        };
+        self.mode = mode;
+        self.surface_top = surface;
+        self.surface_bottom = surface;
+        self.surface_alpha = 1.0;
+        self.text = text;
+        self.text_secondary = secondary;
+        self.border = if mode == Mode::Light { [0, 0, 0] } else { [0xFF, 0xFF, 0xFF] };
+        self.border_alpha = border_alpha;
+        self.accents = [mix_gray(accent, mute); 4];
+        self.dot_mark = Some(mix_gray(mark, mute));
+        self.on_accent = INK;
+        self
+    }
+
+    /// Laranja cheio dos discos e botões do tema "Pontos" (texto preto por cima).
+    pub fn signal(&self) -> Rgb {
+        mix_gray(DOT_ORANGE, self.mute)
     }
 
     /// Cor da superfície vista sobre um fundo `backdrop` (o que o usuário realmente enxerga).
@@ -523,6 +568,26 @@ mod tests {
         }
         assert_eq!(base.clone().muted_by(0.0), base, "zero nada muda");
         assert_eq!(base.clone().muted_by(7.0), full, "limitado a 1");
+    }
+
+    #[test]
+    fn dots_theme_is_readable_on_every_surface() {
+        use pod_model::view::Tone;
+        for base in [Theme::light(), Theme::dark(), Theme::dark().glass(), Theme::dark().muted(), Theme::light().muted_by(0.5)] {
+            for tone in [Tone::Paper, Tone::Ink, Tone::Signal] {
+                let th = base.clone().dots(tone);
+                for (what, c) in [("texto", th.text), ("secund\u{e1}rio", th.text_secondary), ("destaque", th.accent(0))] {
+                    let r = contrast(c, th.surface_top);
+                    assert!(r >= 4.5, "{tone:?} {what}: {r:.2}");
+                }
+                let label = th.role_rgb(pod_model::view::Role::OnFill, th.accent(0));
+                assert!(contrast(label, th.signal()) >= 4.5, "texto no laranja");
+                assert!(contrast(th.dot_mark.unwrap(), th.surface_top) >= 3.0, "{tone:?}: pontos de destaque");
+                assert_eq!(th.surface_alpha, 1.0, "sempre opaco");
+            }
+        }
+        let hc = Theme::high_contrast([0, 0, 0], [255, 255, 255], [0, 255, 0], [0, 255, 255], [0, 0, 0]);
+        assert_eq!(hc.clone().dots(Tone::Paper), hc, "alto contraste manda");
     }
 
     #[test]

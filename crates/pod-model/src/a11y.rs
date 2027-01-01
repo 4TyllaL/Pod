@@ -47,6 +47,10 @@ fn texts(n: &Node, out: &mut Vec<String>) {
     n.children().iter().for_each(|c| texts(c, out));
 }
 
+fn descendants(n: &Node) -> usize {
+    n.children().iter().map(|c| 1 + descendants(c)).sum()
+}
+
 /// Itens em ordem de leitura (pré-ordem). Ícones são decorativos e ficam de fora; um anel com
 /// texto sobreposto vira um único item de progresso com esse texto.
 pub fn items(view: &View, laid: &[Laid]) -> Vec<A11yItem> {
@@ -98,6 +102,18 @@ pub fn items(view: &View, laid: &[Laid]) -> Vec<A11yItem> {
             }),
             Kind::Button { id, label } => {
                 out.push(A11yItem { role: A11yRole::Button, name: label.clone(), rect, button: Some(*id) })
+            }
+            Kind::Dots { label, .. } if !label.is_empty() => {
+                out.push(A11yItem { role: A11yRole::Text, name: label.clone(), rect, button: None })
+            }
+            Kind::DotLine { label, .. } | Kind::DotRing { label, .. } if !label.is_empty() => {
+                out.push(A11yItem { role: A11yRole::Progress, name: label.clone(), rect, button: None })
+            }
+            Kind::Tap { id, label, .. } => {
+                // A face é só desenho: o botão já diz o que faz.
+                out.push(A11yItem { role: A11yRole::Button, name: label.clone(), rect, button: Some(*id) });
+                *idx += descendants(n);
+                return;
             }
             Kind::Layers { children } if children.iter().any(|c| matches!(c.kind, Kind::Ring { .. })) => {
                 let mut said = Vec::new();

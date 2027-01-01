@@ -2,6 +2,7 @@
 
 pub mod a11y;
 pub mod convert;
+pub mod dots;
 pub mod geometry;
 pub mod habits;
 pub mod holidays;

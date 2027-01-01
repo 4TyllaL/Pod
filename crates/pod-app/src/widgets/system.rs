@@ -174,6 +174,90 @@ fn shown_for(kind: Kind, s: &Sample) -> Option<Shown> {
     })
 }
 
+/// Bateria no tema "Pontos": anel de pontos com a carga no centro; laranja só com carga baixa.
+fn battery_dots(shape: Shape, shown: Option<&Shown>) -> View {
+    use super::dkit;
+    use pod_model::dots::{self, Dot, Icon};
+    use pod_model::view::{Align, Len, Node, TextStyle};
+
+    let value = shown.and_then(|s| s.value);
+    let detail = shown.map_or("lendo\u{2026}", |s| s.detail.as_str());
+    let role = shown.map_or(Role::Accent, |s| s.role);
+    let powered = role == Role::Positive;
+    let lit = if matches!(role, Role::Warning | Role::Danger) { Dot::Accent } else { Dot::On };
+    let label = match value {
+        Some(v) => format!("Bateria: {}%", percent(v)),
+        None => "Bateria: sem leitura".to_string(),
+    };
+    let center = |pitch: f32, max_w: f32| match value {
+        Some(v) => dkit::digits(&percent(v).to_string(), pitch, max_w, Role::Primary, ""),
+        // Computador sem bateria: uma tomada no lugar do número.
+        None if shown.is_some() => dkit::icon(Icon::Plug, pitch, Role::Primary, ""),
+        None => dkit::digits("\u{2014}", pitch, max_w, Role::Secondary, ""),
+    };
+    let ring = |size: f32, c: Node| dkit::ring(value.unwrap_or(0.0), size, lit, label.clone(), c);
+    let root = if shape == Shape::S1X1 {
+        Node::column(0.0, 0.0, vec![ring(78.0, center(3.0, 52.0))]).centered()
+    } else if shape.rows == 1 && shape.cols >= 3 {
+        let mut name = vec![dkit::heading("Bateria", detail)];
+        if powered {
+            name.insert(0, dkit::icon(Icon::Bolt, 1.8, Role::Primary, ""));
+        }
+        let mut row = vec![center(6.5, 110.0)];
+        if value.is_some() {
+            row.push(dkit::digits("%", 3.0, 30.0, Role::Secondary, ""));
+        }
+        row.push(dkit::side(10.0, vec![
+            Node::row(6.0, 0.0, name).size(Len::Fill(1), Len::Auto),
+            Node::dot_line(dots::track(value.unwrap_or(0.0), 30, lit), 4.6, label.clone()),
+        ]));
+        Node::row(12.0, 28.0, row)
+    } else if shape.rows == 1 {
+        let mut kids = vec![dkit::words("Bateria", TextStyle::Label, Role::Primary, Align::Start), dkit::wrapped(detail, TextStyle::Caption, Role::Secondary, Align::Start, 2)];
+        if powered {
+            kids.insert(0, dkit::icon(Icon::Bolt, 1.8, Role::Primary, ""));
+        }
+        Node::row(11.0, 7.0, vec![ring(dkit::RING_ROW, center(3.0, 50.0)), dkit::side(3.0, kids), dkit::tail(6.0)])
+    } else {
+        let mut inner = vec![center(7.0, 118.0)];
+        if powered {
+            inner.insert(0, dkit::icon(Icon::Bolt, 2.5, Role::Primary, ""));
+        } else if value.is_some() {
+            inner.insert(0, dkit::digits("%", 2.5, 30.0, Role::Secondary, ""));
+        }
+        if shape.cols < 3 {
+            inner.push(dkit::words(detail, TextStyle::Caption, Role::Secondary, Align::Center).size(Len::Fixed(110.0), Len::Auto));
+        }
+        let inner = Node::column(9.0, 0.0, inner).centered();
+        let big = ring(dkit::RING_BIG, inner);
+        if shape.cols >= 3 {
+            Node::row(24.0, 10.0, vec![
+                big,
+                dkit::side(4.0, vec![
+                    dkit::words("Bateria", TextStyle::Title, Role::Primary, Align::Start),
+                    dkit::words(detail, TextStyle::Body, Role::Secondary, Align::Start),
+                ]),
+                dkit::tail(24.0),
+            ])
+        } else {
+            Node::column(0.0, 0.0, vec![big]).centered()
+        }
+    };
+    View::new(root.fill()).on_dots(pod_model::view::Tone::Paper, true)
+}
+
+/// Estados da Bateria que a galeria precisa mostrar além do normal.
+pub(crate) fn dot_states(shape: Shape) -> Vec<(&'static str, View)> {
+    let of = |value: Option<f32>, detail: &str, role: Role| battery_dots(shape, Some(&Shown { value, center: String::new(), detail: detail.to_string(), role }));
+    vec![
+        ("battery-low", of(Some(0.08), "20 min", Role::Danger)),
+        ("battery-charging", of(Some(0.87), "Carregando", Role::Positive)),
+        ("battery-full", of(Some(1.0), "Na tomada", Role::Positive)),
+        ("battery-none", of(None, "Sem bateria", Role::Secondary)),
+        ("battery-waiting", battery_dots(shape, None)),
+    ]
+}
+
 struct Metric {
     kind: Kind,
     shown: Option<Shown>,
@@ -228,6 +312,11 @@ impl Widget for Metric {
             },
         };
         Some(gauge_view(ctx.shape, &g))
+    }
+
+    /// Só a Bateria tem desenho em pontos; os outros medidores seguem no estilo padrão.
+    fn dot_view(&self, ctx: &ViewCtx) -> Option<View> {
+        (self.kind == Kind::Battery).then(|| battery_dots(ctx.shape, self.shown.as_ref()))
     }
 
     fn snapshot(&self) -> Snapshot {

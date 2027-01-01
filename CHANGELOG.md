@@ -2,6 +2,11 @@
 
 Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões seguem [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+### Adicionado
+- **Tema Pontos** (opcional, em **Ajustes** no menu da bandeja): numerais, ícones, anéis e trilhas desenhados em pontos, cartões redondos e em pílula, em preto, branco e o laranja da NTStudio. Vale para Clima, Relógio, Calendário, Bateria, Água e Música; os demais widgets e o visual padrão não mudam.
+
 ## [1.0.0] - 2026-10-21
 
 Primeira versão pública.
