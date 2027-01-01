@@ -126,7 +126,7 @@ impl Widget for Favorites {
                 Node::row(8.0, 12.0, cells).centered()
             }
         };
-        Some(View::new(root.fill()))
+        Some(View::new(root.fill()).with_peers())
     }
 
     fn menu_items(&self) -> Vec<MenuItem> {

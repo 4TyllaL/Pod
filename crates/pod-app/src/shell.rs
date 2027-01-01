@@ -93,6 +93,10 @@ pub struct Shell {
     glass: Cell<bool>,
     /// Preferência "tema Pontos" (opt-in, durável em `preferences.dots`).
     dots: Cell<bool>,
+    /// Preferência "tema NT" (opt-in, durável em `preferences.nt`). Exclui o tema Pontos.
+    nt: Cell<bool>,
+    /// O Windows recusou o desfoque: o tema NT usa a superfície quase opaca.
+    no_blur: Cell<bool>,
     /// Um aplicativo está em foco: os cartões esmaecem (como os widgets de desktop do macOS).
     app_focused: Cell<bool>,
     /// Esmaecimento atual (0..1) e a animação em curso até `mute_target`.
@@ -178,6 +182,8 @@ impl Shell {
             theme_override: Cell::new(None),
             glass: Cell::new(false),
             dots: Cell::new(false),
+            nt: Cell::new(false),
+            no_blur: Cell::new(false),
             app_focused: Cell::new(false),
             mute_now: Cell::new(0.0),
             mute_from: Cell::new(0.0),
@@ -245,8 +251,10 @@ impl Shell {
 
     /// Reavalia o tema (sistema ou forçado) e, se mudou, atualiza o editor e redesenha tudo.
     pub fn refresh_theme(&self) {
-        let mut new = sysinfo::theme_for(self.theme_override.get(), self.glass.get());
-        new = new.muted_by(self.mute_now.get());
+        let mut new = sysinfo::theme_for(self.theme_override.get(), self.glass.get(), self.nt.get(), !self.no_blur.get());
+        if !new.nt {
+            new = new.muted_by(self.mute_now.get()); // o Dockn't e o Notchn't não esmaecem; o tema deles também não
+        }
         if *self.theme.borrow() == new {
             return;
         }
@@ -285,7 +293,8 @@ impl Shell {
 
     pub fn attach_session(&self, session: Session) {
         self.glass.set(session.bool_pref(crate::storage::session::PREF_GLASS));
-        self.dots.set(session.bool_pref(crate::storage::session::PREF_DOTS));
+        self.nt.set(session.bool_pref(crate::storage::session::PREF_NT));
+        self.dots.set(session.bool_pref(crate::storage::session::PREF_DOTS) && !self.nt.get());
         self.runtime.borrow_mut().set_dots(self.dots.get());
         self.internet.set(session.bool_pref(crate::storage::session::PREF_INTERNET));
         self.perf_mode.set(!session.bool_pref(crate::storage::session::PREF_KEEP_IN_FULLSCREEN));
@@ -1523,6 +1532,9 @@ impl Shell {
     /// widgets: desligar devolve o estilo macOS como estava.
     pub fn toggle_dots(&self) {
         let on = !self.dots.get();
+        if on && self.nt.get() {
+            self.toggle_nt();
+        }
         self.dots.set(on);
         if let Some(s) = self.session.borrow_mut().as_mut() {
             s.set_bool_pref(crate::storage::session::PREF_DOTS, on);
@@ -1533,6 +1545,32 @@ impl Shell {
             host::invalidate_tile_if_changed(h);
         }
         self.mark_changed();
+    }
+
+    pub fn nt(&self) -> bool {
+        self.nt.get()
+    }
+
+    /// Liga/desliga o tema "NT", grava a preferência e redesenha tudo. Um tema por vez: ligar este desliga o
+    /// "Pontos".
+    pub fn toggle_nt(&self) {
+        let on = !self.nt.get();
+        if on && self.dots.get() {
+            self.toggle_dots();
+        }
+        self.nt.set(on);
+        if let Some(s) = self.session.borrow_mut().as_mut() {
+            s.set_bool_pref(crate::storage::session::PREF_NT, on);
+        }
+        self.refresh_theme();
+        self.mark_changed();
+    }
+
+    /// O desfoque não pôde ser criado nesta máquina: o tema NT passa à superfície quase opaca.
+    pub fn blur_unavailable(&self) {
+        if !self.no_blur.replace(true) {
+            self.refresh_theme();
+        }
     }
 
     pub fn hidden_all(&self) -> bool {

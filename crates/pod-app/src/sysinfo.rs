@@ -97,8 +97,12 @@ pub fn system_theme() -> Theme {
 }
 
 /// Tema forçado (só para teste visual em builds de debug) ou o do sistema.
-pub fn theme_for(forced: Option<Mode>, glass: bool) -> Theme {
+/// `nt` liga o tema "NT"; `blur` diz se esta máquina conseguiu criar o desfoque.
+pub fn theme_for(forced: Option<Mode>, glass: bool, nt: bool, blur: bool) -> Theme {
     let base = base_theme_for(forced);
+    if nt {
+        return base.nt(blur && transparency_enabled());
+    }
     if glass && transparency_enabled() {
         base.glass()
     } else {

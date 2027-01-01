@@ -394,7 +394,7 @@ fn hover_at(hwnd: HWND, m: &mut Menu, pt: POINT) {
 fn paint(m: &mut Menu, sub: bool) {
     let shell = m.shell.clone();
     let gfx = shell.gfx();
-    let theme = shell.theme();
+    let theme = shell.theme().solid();
     let dpi = m.dpi;
     let result = if sub {
         let Some((idx, p)) = m.sub.as_ref() else { return };

@@ -11,6 +11,7 @@ use crate::gfx::{display_font_family, ui_font_family, Gfx};
 use crate::ui::theme::{self, Rgb, Theme};
 use pod_model::layout::{Laid, Rect, TextMeasure};
 use pod_model::dots::Dot;
+use pod_model::widget::LocalId;
 use pod_model::view::{Align, Fill, Kind, Node, Role, Surface, TextStyle, View, VisualKind};
 
 pub const TILE_RADIUS_DIP: f32 = 22.0;
@@ -102,8 +103,17 @@ pub fn text_layout(
     }
 }
 
-/// Medidor de texto para o motor de layout: usa as mesmas fontes que o desenho.
-pub struct DwMeasure<'a>(pub &'a Gfx);
+/// Os números grandes do tema "NT" são seminegritos, como os do Notchn't; nos outros temas, finos.
+fn heavy_display(layout: &IDWriteTextLayout, nt: bool, style: TextStyle) -> Result<()> {
+    if nt && style == TextStyle::Display {
+        unsafe { layout.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })? };
+    }
+    Ok(())
+}
+
+/// Medidor de texto para o motor de layout: usa as mesmas fontes que o desenho. O segundo campo diz se o
+/// tema é o "NT".
+pub struct DwMeasure<'a>(pub &'a Gfx, pub bool);
 
 impl TextMeasure for DwMeasure<'_> {
     fn measure(&self, text: &str, style: TextStyle, max_w: Option<f32>, max_lines: u8) -> (f32, f32) {
@@ -113,6 +123,7 @@ impl TextMeasure for DwMeasure<'_> {
         let Ok(layout) = text_layout(self.0, text, style, box_w, max_h, max_lines > 1, Align::Start) else {
             return (0.0, style.line_dip());
         };
+        let _ = heavy_display(&layout, self.1, style);
         let mut m = DWRITE_TEXT_METRICS::default();
         if unsafe { layout.GetMetrics(&mut m) }.is_err() {
             return (0.0, style.line_dip());
@@ -125,6 +136,8 @@ pub struct PaintStyle<'a> {
     pub theme: &'a Theme,
     /// Identidade da instância.
     pub accent: Rgb,
+    /// Botão principal do cartão, cheio no tema "NT".
+    pub primary: Option<LocalId>,
 }
 
 /// Fundo do cartão: superfície arredondada (gradiente sutil) e contorno fino.
@@ -135,6 +148,9 @@ pub fn paint_tile_background(ctx: &ID2D1DeviceContext, size: (f32, f32), st: &Pa
 fn paint_surface(ctx: &ID2D1DeviceContext, size: (f32, f32), r: f32, st: &PaintStyle) -> Result<()> {
     let (w, h) = size;
     let th = st.theme;
+    if th.nt {
+        return paint_glass(ctx, size, r, st, None, None);
+    }
     unsafe {
         // Superfície limpa (estilo macOS): só o gradiente sutil do tema, sem lavagem do acento.
         let (top, bottom) = (th.surface_top, th.surface_bottom);
@@ -164,6 +180,95 @@ fn paint_surface(ctx: &ID2D1DeviceContext, size: (f32, f32), r: f32, st: &PaintS
         ctx.DrawRoundedRectangle(&rr(bw / 2.0), &brush, bw, None);
     }
     Ok(())
+}
+
+/// Degradê linear vertical entre duas cores com alfa.
+fn vertical(ctx: &ID2D1DeviceContext, y: (f32, f32), top: D2D1_COLOR_F, bottom: D2D1_COLOR_F) -> Result<ID2D1LinearGradientBrush> {
+    let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: top }, D2D1_GRADIENT_STOP { position: 1.0, color: bottom }];
+    unsafe {
+        let rt: ID2D1RenderTarget = ctx.cast()?;
+        let coll = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+        rt.CreateLinearGradientBrush(
+            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: 0.0, Y: y.0 }, endPoint: Vector2 { X: 0.0, Y: y.1 } },
+            None,
+            &coll,
+        )
+    }
+}
+
+/// Trilho vazio de barras e anéis.
+fn track_alpha(th: &Theme) -> f32 {
+    if th.nt { 0.20 } else { 0.12 }
+}
+
+const WHITE: Rgb = [255, 255, 255];
+
+/// Superfície do tema "NT": tinta translúcida (a do conteúdo, se houver), brilho suave da cor do widget e um
+/// fio de luz na borda, mais forte em cima.
+fn paint_glass(ctx: &ID2D1DeviceContext, size: (f32, f32), r: f32, st: &PaintStyle, tint: Option<[Rgb; 2]>, glow: Option<Rgb>) -> Result<()> {
+    let (w, h) = size;
+    let th = st.theme;
+    let ([top, bottom], alpha) = match tint {
+        Some(t) => (t.map(|c| theme::mix_gray(c, th.mute)), th.surface_alpha.max(NT_TINT_ALPHA)),
+        None => ([th.surface_top, th.surface_bottom], th.surface_alpha),
+    };
+    let rr = |inset: f32| D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F { left: inset, top: inset, right: w - inset, bottom: h - inset },
+        radiusX: r - inset,
+        radiusY: r - inset,
+    };
+    unsafe {
+        ctx.FillRoundedRectangle(&rr(0.0), &vertical(ctx, (0.0, h), col(top, alpha), col(bottom, alpha))?);
+        if let Some(c) = glow {
+            let reach = w.max(h) * 0.85;
+            let stops = [D2D1_GRADIENT_STOP { position: 0.0, color: col(c, 0.34) }, D2D1_GRADIENT_STOP { position: 1.0, color: col(c, 0.0) }];
+            let rt: ID2D1RenderTarget = ctx.cast()?;
+            let coll = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            let brush = rt.CreateRadialGradientBrush(
+                &D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center: Vector2 { X: w * 0.12, Y: 0.0 }, gradientOriginOffset: Vector2::default(), radiusX: reach, radiusY: reach.min(h * 1.2) },
+                None,
+                &coll,
+            )?;
+            ctx.FillRoundedRectangle(&rr(0.0), &brush);
+        }
+        ctx.DrawRoundedRectangle(&rr(0.5), &vertical(ctx, (0.0, h), col(WHITE, 0.36), col(WHITE, 0.08))?, 1.0, None);
+    }
+    Ok(())
+}
+
+/// Tinta mínima quando a cor vem do conteúdo: ela precisa ser reconhecida e segurar texto branco.
+pub const NT_TINT_ALPHA: f32 = 0.84;
+
+/// Cor do primeiro distintivo da view: é ela que ilumina o vidro.
+fn badge_role(n: &Node) -> Option<Role> {
+    match &n.kind {
+        Kind::Badge { role, .. } => Some(*role),
+        _ => n.children().iter().find_map(badge_role),
+    }
+}
+
+/// Sem distintivo, a luz vem do medidor do cartão (anel ou barra).
+fn gauge_role(n: &Node) -> Option<Role> {
+    match &n.kind {
+        Kind::Ring { role, .. } | Kind::Bar { role, .. } => Some(*role),
+        _ => n.children().iter().find_map(gauge_role),
+    }
+}
+
+/// Cor de uma chapa que cobre o cartão inteiro (capa da música, painel da bolsa).
+fn plate_tint(n: &Node) -> Option<[Rgb; 2]> {
+    match &n.kind {
+        Kind::Plate { fill: Fill::Gradient { top, bottom }, radius, .. } if *radius == TILE_RADIUS_DIP => Some([*top, *bottom]),
+        _ => None,
+    }
+}
+
+/// O primeiro botão com texto é a ação principal do cartão.
+fn primary_button(n: &Node) -> Option<LocalId> {
+    match &n.kind {
+        Kind::Button { id, label } if crate::icons::single(label).is_none() => Some(*id),
+        _ => n.children().iter().find_map(primary_button),
+    }
 }
 
 fn round_cap(gfx: &Gfx) -> Result<ID2D1StrokeStyle> {
@@ -259,13 +364,21 @@ pub fn tile_radius(size: (f32, f32), full_round: bool) -> f32 {
 pub fn paint_tile(ctx: &ID2D1DeviceContext, gfx: &Gfx, size: (f32, f32), view: &View, laid: &[Laid], st: &PaintStyle) -> Result<()> {
     match view.surface {
         Surface::Theme => {
+            if st.theme.nt {
+                let tint = view.tint.or_else(|| plate_tint(&view.root));
+                let th = if tint.is_some() { st.theme.clone().on_tint() } else { st.theme.clone() };
+                let st = PaintStyle { theme: &th, accent: st.accent, primary: primary_button(&view.root).filter(|_| !view.peers) };
+                let glow = badge_role(&view.root).or_else(|| gauge_role(&view.root)).map(|r| th.disc(r, st.accent));
+                paint_glass(ctx, size, TILE_RADIUS_DIP, &st, tint, glow.filter(|_| tint.is_none()))?;
+                return paint_view(ctx, gfx, view, laid, &st);
+            }
             paint_tile_background(ctx, size, st)?;
             paint_view(ctx, gfx, view, laid, st)
         }
         Surface::Dots { tone, full } => {
             let th = st.theme.clone().dots(tone);
             let accent = th.accent(0);
-            let st = PaintStyle { theme: &th, accent };
+            let st = PaintStyle { theme: &th, accent, primary: None };
             paint_surface(ctx, size, tile_radius(size, full), &st)?;
             paint_view(ctx, gfx, view, laid, &st)
         }
@@ -296,6 +409,14 @@ fn paint_node(
             Kind::Plate { fill, radius, .. } => {
                 if let Fill::Gradient { top, bottom } = fill {
                     let hc = th.mode == theme::Mode::HighContrast;
+                    if th.nt && *radius == TILE_RADIUS_DIP {
+                        // Chapa do cartão inteiro: `paint_tile` já a usou como tinta do vidro.
+                        let st = PaintStyle { theme: th, accent: WHITE, primary: st.primary };
+                        for c in n.children() {
+                            paint_node(ctx, gfx, c, laid, idx, &st)?;
+                        }
+                        return Ok(());
+                    }
                     let (a, b) = if hc { (th.surface_top, th.surface_top) } else { (*top, *bottom) };
                     let stops = [
                         D2D1_GRADIENT_STOP { position: 0.0, color: col(a, 1.0) },
@@ -313,7 +434,7 @@ fn paint_node(
                     )?;
                     ctx.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect_f(&rc), radiusX: *radius, radiusY: *radius }, &grad);
                     // Sobre um preenchimento colorido o "acento" vira branco: botões e ícones ficam legíveis.
-                    let on_fill = PaintStyle { theme: st.theme, accent: if hc { st.accent } else { [255, 255, 255] } };
+                    let on_fill = PaintStyle { theme: st.theme, accent: if hc { st.accent } else { [255, 255, 255] }, primary: st.primary };
                     for c in n.children() {
                         paint_node(ctx, gfx, c, laid, idx, &on_fill)?;
                     }
@@ -333,7 +454,10 @@ fn paint_node(
                     return Ok(());
                 }
                 let (c, a) = match fill {
+                    Fill::Plain if th.nt => (WHITE, 0.10),
                     Fill::Plain => (th.text, if th.mode == theme::Mode::Dark { 0.07 } else { 0.05 }),
+                    // O dia de hoje e afins: azul cheio, a cor de ação dos dois aplicativos irmãos.
+                    Fill::Accent if th.nt => (th.disc(Role::Blue, st.accent), 1.0),
                     Fill::Accent => (st.accent, 0.18),
                     Fill::Identity | Fill::Signal | Fill::Gradient { .. } => (st.accent, 1.0),
                 };
@@ -341,6 +465,21 @@ fn paint_node(
                     &D2D1_ROUNDED_RECT { rect: rect_f(&rc), radiusX: *radius, radiusY: *radius },
                     &brush(c, a)?,
                 );
+            }
+            Kind::Badge { glyph, size, role } => {
+                let (cx, cy) = (rc.x + rc.w / 2.0, rc.y + rc.h / 2.0);
+                if th.nt {
+                    // Disco cheio com o símbolo branco, um pouco maior que a caixa (o vão ao lado absorve).
+                    let c = th.disc(*role, st.accent);
+                    let r = size / 2.0 + 1.5;
+                    let disc = D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: r, radiusY: r };
+                    ctx.FillEllipse(&disc, &vertical(ctx, (cy - r, cy + r), col(theme::blend(WHITE, c, 0.16), 1.0), col(c, 1.0))?);
+                    let white = crate::icons::Palette { ink: WHITE, neutral: WHITE, warm: WHITE };
+                    crate::icons::paint(ctx, gfx, *glyph, cx, cy, size * 0.78, &white)?;
+                } else {
+                    let side = (TextStyle::Title.size_dip() * 1.3).min(rc.w).max(8.0);
+                    crate::icons::paint(ctx, gfx, *glyph, cx, cy, side, &icon_palette(th, th.role_rgb(*role, st.accent)))?;
+                }
             }
             Kind::Text { text, style, role, align, max_lines } if crate::icons::single(text).is_some() => {
                 // Ícone vetorial no lugar do caractere (estilo SF Symbols).
@@ -355,6 +494,7 @@ fn paint_node(
             }
             Kind::Text { text, style, role, align, max_lines } => {
                 let layout = text_layout(gfx, text, *style, rc.w, rc.h, *max_lines > 1, *align)?;
+                heavy_display(&layout, th.nt, *style)?;
                 let ink = brush(th.role_rgb(*role, st.accent), 1.0)?;
                 ctx.DrawTextLayout(Vector2 { X: rc.x, Y: rc.y }, &layout, &ink, D2D1_DRAW_TEXT_OPTIONS_CLIP);
             }
@@ -391,7 +531,7 @@ fn paint_node(
                     radiusY: t / 2.0,
                 };
                 let on_fill = matches!(role, Role::OnFill | Role::OnFillDim) && th.mode != theme::Mode::HighContrast;
-                ctx.FillRoundedRectangle(&track, &if on_fill { brush([255, 255, 255], 0.28)? } else { brush(th.text, 0.12)? });
+                ctx.FillRoundedRectangle(&track, &if on_fill { brush([255, 255, 255], 0.28)? } else { brush(th.text, track_alpha(th))? });
                 let v = value.clamp(0.0, 1.0);
                 if v > 0.0 {
                     let fillw = (rc.w * v).max(t);
@@ -411,7 +551,7 @@ fn paint_node(
                 let seg_w = ((rc.w - gap * (n as f32 - 1.0)) / n as f32).max(1.0);
                 let filled = value.clamp(0.0, 1.0) * n as f32;
                 let ink = brush(th.role_rgb(*role, st.accent), 1.0)?;
-                let track = brush(th.text, 0.12)?;
+                let track = brush(th.text, track_alpha(th))?;
                 for i in 0..n {
                     let x = rc.x + i as f32 * (seg_w + gap);
                     let bar = |w: f32| D2D1_ROUNDED_RECT {
@@ -501,7 +641,7 @@ fn paint_node(
                 let (cx, cy) = (rc.x + rc.w / 2.0, rc.y + rc.h / 2.0);
                 let radius = (size - thickness) / 2.0;
                 let ellipse = D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: radius, radiusY: radius };
-                ctx.DrawEllipse(&ellipse, &brush(th.text, 0.12)?, *thickness, None);
+                ctx.DrawEllipse(&ellipse, &brush(th.text, track_alpha(th))?, *thickness, None);
                 let v = value.clamp(0.0, 1.0);
                 let ink = brush(th.role_rgb(*role, st.accent), 1.0)?;
                 if v >= 0.999 {
@@ -577,8 +717,9 @@ fn paint_node(
                 }
             }
             Kind::Check { label, checked, .. } => {
+                let corner = if th.nt { 8.0 } else { 4.0 };
                 let bx = D2D_RECT_F { left: rc.x, top: rc.y + (rc.h - 16.0) / 2.0, right: rc.x + 16.0, bottom: rc.y + (rc.h - 16.0) / 2.0 + 16.0 };
-                let rr = D2D1_ROUNDED_RECT { rect: bx, radiusX: 4.0, radiusY: 4.0 };
+                let rr = D2D1_ROUNDED_RECT { rect: bx, radiusX: corner, radiusY: corner };
                 if *checked {
                     ctx.FillRoundedRectangle(&rr, &brush(st.accent, 1.0)?);
                     let tick = brush(th.on_accent, 1.0)?;
@@ -599,19 +740,28 @@ fn paint_node(
                     D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 );
             }
-            Kind::Button { label, .. } => {
+            Kind::Button { id, label } => {
                 // Botão "tonal" (estilo Apple): pílula com a cor de identidade em ~18% e rótulo na cor
                 // cheia. No alto contraste volta ao preenchimento sólido com a cor de texto do sistema.
                 let hc = th.mode == theme::Mode::HighContrast;
                 let pill = (rc.h / 2.0).min(16.0);
-                let (fill, ink) = if hc {
+                let main = th.nt && st.primary == Some(*id);
+                if main {
+                    // Ação principal: azul cheio, com o mesmo fio de luz do cartão.
+                    let rr = D2D1_ROUNDED_RECT { rect: rect_f(&rc), radiusX: pill, radiusY: pill };
+                    let (a, b) = (theme::mix_gray([0x1F, 0x74, 0xE8], th.mute), theme::mix_gray([0x12, 0x5F, 0xCC], th.mute));
+                    ctx.FillRoundedRectangle(&rr, &vertical(ctx, (rc.y, rc.bottom()), col(a, 1.0), col(b, 1.0))?);
+                }
+                let (fill, ink) = if th.nt {
+                    (brush(WHITE, if main { 0.0 } else { 0.14 })?, brush(WHITE, 1.0)?)
+                } else if hc {
                     (brush(st.accent, 1.0)?, brush(th.on_accent, 1.0)?)
                 } else {
                     (brush(st.accent, 0.18)?, brush(th.role_rgb(Role::Accent, st.accent), 1.0)?)
                 };
                 ctx.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: rect_f(&rc), radiusX: pill, radiusY: pill }, &fill);
                 if let Some(g) = crate::icons::single(label) {
-                    let c = if hc { th.on_accent } else { th.role_rgb(Role::Accent, st.accent) };
+                    let c = if th.nt { WHITE } else if hc { th.on_accent } else { th.role_rgb(Role::Accent, st.accent) };
                     let side = (rc.h * 0.52).clamp(10.0, 20.0);
                     crate::icons::paint(ctx, gfx, g, rc.x + rc.w / 2.0, rc.y + rc.h / 2.0, side, &icon_palette(th, c))?;
                 } else {

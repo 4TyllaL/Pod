@@ -254,7 +254,7 @@ pub fn cases() -> Vec<Case> {
     out
 }
 
-pub fn themes() -> [(&'static str, Theme); 7] {
+pub fn themes() -> [(&'static str, Theme); 8] {
     let hc = Theme::high_contrast([0, 0, 0], [255, 255, 255], [0x3F, 0xF2, 0x3F], [0x1A, 0xEB, 0xFF], [0, 0, 0]);
     [
         ("light", Theme::light()),
@@ -264,6 +264,7 @@ pub fn themes() -> [(&'static str, Theme); 7] {
         ("glass-dark", Theme::dark().glass()),
         ("muted-light", Theme::light().muted()),
         ("muted-dark", Theme::dark().muted()),
+        ("nt", Theme::dark().nt(true)),
     ]
 }
 
@@ -370,8 +371,8 @@ pub struct Image {
 /// Renderiza a view em um bitmap offscreen.
 pub fn render_view(gfx: &Gfx, view: &View, shape: Shape, theme: &Theme, accent_index: usize) -> Result<Image> {
     let size = shape.size_dip();
-    let st = PaintStyle { theme, accent: theme.accent(accent_index) };
-    let laid = layout(view, Rect::new(0.0, 0.0, size.w, size.h), &DwMeasure(gfx));
+    let st = PaintStyle { theme, accent: theme.accent(accent_index), primary: None };
+    let laid = layout(view, Rect::new(0.0, 0.0, size.w, size.h), &DwMeasure(gfx, theme.nt));
     render_custom(gfx, size.w, size.h, |ctx| {
         render::paint_tile(ctx, gfx, (size.w, size.h), view, &laid, &st)
     })
@@ -517,7 +518,7 @@ pub fn run(dir: &Path) -> std::result::Result<(), String> {
     for (tname, theme) in themes().into_iter().filter(|(n, _)| *n == "light" || *n == "dark") {
         let states: [(&str, usize, &str); 4] = [("todos", 0, ""), ("tempo", 1, ""), ("busca", 0, "rel"), ("ajustes", crate::edit::settings_section(), "")];
         for (name, section, query) in states {
-            let mut st = crate::edit::Studio::new(&gfx);
+            let mut st = crate::edit::Studio::new(&gfx, false);
             st.set_section(section);
             for c in query.chars() {
                 st.type_char(c);
@@ -586,8 +587,9 @@ mod tests {
                 let key = format!("{}-{tname}", case.name);
                 let img = render_view(&gfx, &view, case.shape, &theme, widgets::accent_for(&case.type_id).unwrap_or(0)).expect(&key);
                 assert_eq!(img.rgba[3], 0, "{key}: canto (0,0) deveria ser transparente");
-                // Vidro: a superfície tem alfa ~0,8, então "quase opaco" é alfa >= 200.
-                let opaque = img.rgba.chunks(4).filter(|p| p[3] >= 200).count();
+                // "Coberto" é ter ao menos quase toda a opacidade da superfície do tema (o vidro é translúcido).
+                let least = (theme.surface_alpha * 255.0 * 0.9) as u8;
+                let opaque = img.rgba.chunks(4).filter(|p| p[3] >= least).count();
                 assert!(opaque > img.rgba.len() / 4 / 2, "{key}: cartão quase vazio ({opaque} px opacos)");
                 let distinct: std::collections::HashSet<[u8; 4]> =
                     img.rgba.chunks(4).map(|p| [p[0], p[1], p[2], p[3]]).collect();
@@ -620,7 +622,7 @@ mod tests {
             assert_eq!(v.validate(), Ok(()), "{}", c.name);
             assert_ne!(v.surface, pod_model::view::Surface::Theme, "{}: superf\u{ed}cie do tema", c.name);
             let sz = c.shape.size_dip();
-            let laid = layout(&v, Rect::new(0.0, 0.0, sz.w, sz.h), &DwMeasure(&gfx));
+            let laid = layout(&v, Rect::new(0.0, 0.0, sz.w, sz.h), &DwMeasure(&gfx, false));
             let mut nodes = Vec::new();
             flat(&v.root, &mut nodes);
             let radius = render::tile_radius((sz.w, sz.h), v.full_round());

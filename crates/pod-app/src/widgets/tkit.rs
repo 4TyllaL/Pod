@@ -38,7 +38,7 @@ fn symbol_role(glyph: char) -> Role {
 /// Cabeçalho do cartão (estilo macOS): símbolo colorido e título pequeno em cinza ao lado.
 /// `centered` centraliza o conjunto (formatos em coluna); senão alinha à esquerda.
 pub fn chip_header(glyph: char, title: &str, centered: bool) -> Node {
-    let icon = Node::new(Kind::Text { text: glyph.to_string(), style: TextStyle::Title, role: symbol_role(glyph), align: Align::Center, max_lines: 1 })
+    let icon = Node::new(Kind::Badge { glyph, size: 18.0, role: symbol_role(glyph) })
         .size(Len::Fixed(18.0), Len::Fixed(18.0));
     let title = Node::new(Kind::Text { text: title.to_string(), style: TextStyle::Label, role: Role::Secondary, align: Align::Start, max_lines: 1 })
         .size(if centered { Len::Auto } else { Len::Fill(1) }, Len::Auto);

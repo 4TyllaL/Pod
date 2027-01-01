@@ -14,6 +14,8 @@ use super::worker::{Ack, Job, Worker};
 pub const PREF_GLASS: &str = "glass";
 /// Tema "Pontos" (ausente = desligado: o visual padrão continua o estilo macOS).
 pub const PREF_DOTS: &str = "dots";
+/// Tema "NT" (ausente = desligado).
+pub const PREF_NT: &str = "nt";
 /// Preferencia "Widgets de internet" (opt-in; ausente = desligada).
 pub const PREF_INTERNET: &str = "internet";
 /// Inverso do "Modo desempenho" (ausente = modo ligado: esconde os cartões sob um app em tela cheia).

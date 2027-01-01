@@ -437,7 +437,7 @@ impl Surface {
         let started = std::time::Instant::now();
         let s = p.dpi as f32 / 96.0;
         let size = (self.width as f32 / s, self.height as f32 / s);
-        let st = crate::render::PaintStyle { theme: p.theme, accent: p.accent };
+        let st = crate::render::PaintStyle { theme: p.theme, accent: p.accent, primary: None };
         unsafe {
             self.ctx.SetDpi(p.dpi as f32, p.dpi as f32);
             self.ctx.BeginDraw();

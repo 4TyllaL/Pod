@@ -122,7 +122,7 @@ impl Launcher {
             }
             Node::column(10.0, 14.0, kids)
         };
-        View::new(root.fill())
+        View::new(root.fill()).with_peers()
     }
 
     fn pick(&self, folder: bool) -> Outcome {

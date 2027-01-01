@@ -190,6 +190,8 @@ struct Window {
     /// Vira `true` em WM_NCCREATE: a partir daí o Box pertence ao ciclo de vida da janela.
     adopted: Rc<Cell<bool>>,
     surface: Option<Surface>,
+    /// Desfoque do que está atrás (só no tema "NT").
+    glass: Option<crate::glass::Glass>,
     dpi: u32,
     accent_index: usize,
     /// Botões do cartão no último desenho (DIPs): hit test, cliques e ação principal.
@@ -664,6 +666,7 @@ pub unsafe fn create_window(
         shape,
         adopted: adopted.clone(),
         surface: None,
+        glass: None,
         dpi: 96,
         accent_index,
         hits: Vec::new(),
@@ -798,6 +801,7 @@ pub fn fullscreen_monitor(monitors: &[Monitor]) -> Option<usize> {
 pub fn rebuild_surface(hwnd: HWND) {
     unsafe {
         let Some(shell) = state(hwnd).map(|w| {
+            w.glass = None; // o próximo desenho recria
             w.surface = None; // libera o alvo de composição antigo antes de criar o novo
             w.shell.clone()
         }) else {
@@ -841,7 +845,7 @@ pub fn tile_a11y_items(hwnd: HWND) -> Option<Vec<(pod_model::a11y::A11yItem, REC
         let view = shell.runtime.borrow().tile_view(id, &ctx).ok().flatten()?;
         let sz = shape.size_dip();
         let gfx = shell.gfx();
-        let laid = pod_model::layout::layout(&view, LRect::new(0.0, 0.0, sz.w, sz.h), &crate::render::DwMeasure(&gfx));
+        let laid = pod_model::layout::layout(&view, LRect::new(0.0, 0.0, sz.w, sz.h), &crate::render::DwMeasure(&gfx, shell.theme().nt));
         let mut origin = POINT::default();
         let _ = ClientToScreen(hwnd, &mut origin);
         let s = dpi as f32 / 96.0;
@@ -1556,7 +1560,9 @@ unsafe fn apply_region(hwnd: HWND, dpi: u32) {
         NoteLayout::new((r.right - r.left) as f32 / scale, (r.bottom - r.top) as f32 / scale).radius
     };
     let d = dip_to_px(radius as f64 * 2.0, dpi);
-    let rgn = CreateRoundRectRgn(0, 0, r.right - r.left + 1, r.bottom - r.top + 1, d, d);
+    // Com vidro, a mesma folga de 1 px das silhuetas redondas: o vidro e o desenho já têm borda suave.
+    let slack = state(hwnd).is_some_and(|w| w.glass.is_some()) as i32;
+    let rgn = CreateRoundRectRgn(-slack, -slack, w + 1 + slack, h + 1 + slack, d + 2 * slack, d + 2 * slack);
     // Em sucesso o sistema assume a posse da região.
     SetWindowRgn(hwnd, Some(rgn), true);
 }
@@ -1587,6 +1593,7 @@ unsafe fn paint(hwnd: HWND) {
     // 2) Desenha. Perda de dispositivo só agenda a reconstrução (não recria dentro do WM_PAINT).
     let gfx = shell.gfx();
     let theme = shell.theme().editorial();
+    sync_glass(hwnd, &theme, NoteLayout::new(w_dip, h_dip).radius);
     let now = shell.now_ms();
     let mut status = shell.status_text();
     let mut lost = false;
@@ -1621,6 +1628,37 @@ unsafe fn paint(hwnd: HWND) {
     }
 }
 
+/// Cria, ajusta ou remove o vidro da janela conforme o tema.
+unsafe fn sync_glass(hwnd: HWND, theme: &Theme, radius_dip: f32) {
+    let Some(w) = state(hwnd) else { return };
+    if !theme.wants_blur() {
+        if w.glass.take().is_some() {
+            apply_region(hwnd, w.dpi);
+        }
+        return;
+    }
+    let had = w.glass.is_some();
+    let Some((width, height)) = w.surface.as_ref().map(|s| (s.width, s.height)) else { return };
+    let fitted = match w.glass.take() {
+        Some(g) => Ok(g),
+        None => crate::glass::Glass::new(hwnd),
+    }
+    .and_then(|g| g.fit(width, height, radius_dip * w.dpi as f32 / 96.0).map(|_| g));
+    match fitted {
+        Ok(g) => {
+            w.glass = Some(g);
+            if !had {
+                apply_region(hwnd, w.dpi);
+            }
+        }
+        Err(e) => {
+            log(&format!("vidro indisponível: {e}"));
+            let shell = w.shell.clone();
+            shell.blur_unavailable();
+        }
+    }
+}
+
 /// Cartão de grade: pede a view ao widget, valida, posiciona e desenha. Uma view inválida não
 /// derruba a janela: o cartão fica só com o fundo.
 unsafe fn paint_tile(hwnd: HWND) {
@@ -1639,7 +1677,8 @@ unsafe fn paint_tile(hwnd: HWND) {
     };
     let gfx = shell.gfx();
     let theme = shell.theme();
-    let laid = pod_model::layout::layout(&view, LRect::new(0.0, 0.0, w_dip, h_dip), &crate::render::DwMeasure(&gfx));
+    let laid = pod_model::layout::layout(&view, LRect::new(0.0, 0.0, w_dip, h_dip), &crate::render::DwMeasure(&gfx, shell.theme().nt));
+    sync_glass(hwnd, &theme, crate::render::tile_radius((w_dip, h_dip), view.full_round()));
     let mut lost = false;
     let reshaped = state(hwnd).is_some_and(|w| std::mem::replace(&mut w.full_round, view.full_round()) != view.full_round());
     if reshaped {

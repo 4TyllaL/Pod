@@ -351,7 +351,7 @@ fn paint(hwnd: HWND) {
     unsafe {
         let Some(g) = win(hwnd) else { return };
         let shell = g.shell.clone();
-        let (gfx, theme) = (shell.gfx(), shell.theme());
+        let (gfx, theme) = (shell.gfx(), shell.theme().solid());
         let Some(surface) = &g.surface else { return };
         if let Err(e) = surface.draw_custom(g.dpi, |ctx| paint_dock(ctx, &gfx, &g.dock, &theme)) {
             if is_device_lost(&e) {

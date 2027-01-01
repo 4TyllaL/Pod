@@ -156,7 +156,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_PAINT => {
             if let Some(s) = state(hwnd) {
                 let shell = s.shell.clone();
-                let (gfx, theme) = (shell.gfx(), shell.theme());
+                let (gfx, theme) = (shell.gfx(), shell.theme().solid());
                 let lit = s.hover || shell.slot_target() == Some(s.pos);
                 if let Some(surf) = &s.surface {
                     if let Err(e) = surf.draw_custom(s.dpi, |ctx| paint_slot(ctx, &gfx, s.size_dip, lit, &theme)) {

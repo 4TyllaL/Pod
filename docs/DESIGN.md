@@ -224,3 +224,15 @@ Segundo visual, ligado em **Ajustes → Tema Pontos**. O estilo macOS continua s
 - **Silhuetas.** Círculo no 1×1, pílula nas formas largas de Bateria, Água e Música, cartão arredondado no resto. A janela acompanha a silhueta, inclusive na área de clique.
 - **Superfície fixa por widget,** independente do tema claro/escuro e do vidro. O alto contraste do Windows sempre vence.
 - **Alcance.** Clima, Relógio, Calendário, Bateria, Água e Música implementam `Widget::dot_view`; quem não implementa mantém o visual padrão. O Calendário 2×2 troca a grade do mês pela data grande; a grade fica no 2×3, 2×4, 4×2 e 4×4.
+
+## 16. Tema "NT" (opcional, 01/01/2027)
+
+Terceiro visual, par do Dockn't e do Notchn't, ligado em **Ajustes → Tema NT (vidro)**. Um tema por vez: ligar este desliga o Pontos.
+
+- **Vidro de verdade.** O compositor do Windows desfoca ao vivo o que está atrás da janela (`glass.rs`, o mesmo método da barra do Dockn't). Não há captura de tela, timer nem quadros próprios.
+- **Tinta.** Quase preta, `#14151A` a `#0C0C10`, com 68% de opacidade. Um fio de luz na borda é mais forte em cima.
+- **O conteúdo pinta o vidro.** Clima usa a cor do céu e Música a da capa, com 84% de opacidade. Nos demais, um brilho suave vem do símbolo ou do medidor do cartão.
+- **Símbolo em disco** colorido com ícone branco (`Kind::Badge`), números grandes em seminegrito e a ação principal em azul cheio. Botões equivalentes (Atalhos, Favoritos) ficam todos neutros (`View::with_peers`).
+- **Sempre escuro** e sem esmaecer quando outro aplicativo está em foco, como os dois irmãos.
+- **Legibilidade.** Sobre branco ou preto puros atrás: 4,5:1 no texto principal e 3:1 no de apoio, conferidos por teste.
+- **Reserva.** Com "Efeitos de transparência" desligados, ou se o Windows recusar o desfoque, a superfície vai a 96%. O alto contraste sempre vence.

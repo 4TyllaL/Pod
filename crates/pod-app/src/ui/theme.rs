@@ -18,6 +18,10 @@ const DOT_ORANGE: Rgb = [0xFF, 0x6A, 0x33];
 const DOT_ORANGE_DEEP: Rgb = [0xD9, 0x48, 0x14];
 const DOT_ORANGE_TEXT: Rgb = [0xB5, 0x3C, 0x10];
 
+/// Tinta do tema "NT" sobre o desfoque, e a da reserva quando não há desfoque.
+const NT_ALPHA: f32 = 0.68;
+const NT_ALPHA_SOLID: f32 = 0.96;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Light,
@@ -50,6 +54,8 @@ pub struct Theme {
     pub on_accent: Rgb,
     /// Cor dos pontos de destaque; só existe no tema "Pontos".
     pub dot_mark: Option<Rgb>,
+    /// Tema "NT": vidro escuro, discos coloridos e luz na borda de cima (par do Dockn't e do Notchn't).
+    pub nt: bool,
 }
 
 pub fn lin(c: u8) -> f64 {
@@ -126,6 +132,9 @@ impl Theme {
             (Tertiary, _) => blend(self.text_secondary, self.surface_bottom, 0.85),
             (Accent, _) => accent,
             (Up | Down, Mode::HighContrast) => self.text,
+            (Red, _) if self.nt => [0xFF, 0x9A, 0x92],
+            (Up, _) if self.nt => [0x5C, 0xEB, 0x8C],
+            (Down, _) if self.nt => [0xFF, 0x8E, 0x88],
             (Up, _) => [0x3D, 0xE0, 0x6B],
             (Down, _) => [0xFF, 0x55, 0x55],
             (OnFill, Mode::HighContrast) => self.text,
@@ -163,6 +172,9 @@ impl Theme {
     /// Material Papel para o chrome de notas, sem alterar o tema dos cartões/galeria.
     /// Conserva a escolha explícita de vidro e todos os tokens de alto contraste.
     pub fn editorial(mut self) -> Self {
+        if self.nt {
+            return self; // a nota é do mesmo vidro dos cartões
+        }
         match self.mode {
             Mode::HighContrast => return self,
             Mode::Light => {
@@ -199,6 +211,7 @@ impl Theme {
             accents: [[0x2F, 0x5B, 0xB8], [0xB4, 0x42, 0x32], [0x23, 0x70, 0x4F], [0x6A, 0x45, 0xB5]],
             on_accent: [0xFF, 0xFF, 0xFF],
             dot_mark: None,
+            nt: false,
         }
     }
 
@@ -219,6 +232,7 @@ impl Theme {
             accents: [[0x86, 0xA9, 0xF7], [0xF3, 0x93, 0x82], [0x6C, 0xCB, 0xA0], [0xBC, 0xA3, 0xF4]],
             on_accent: [0x12, 0x14, 0x19],
             dot_mark: None,
+            nt: false,
         }
     }
 
@@ -241,6 +255,7 @@ impl Theme {
             accents: [highlight; 4],
             on_accent: highlight_text,
             dot_mark: None,
+            nt: false,
         }
     }
 
@@ -267,6 +282,61 @@ impl Theme {
         }
         self.border_alpha = 0.22;
         self
+    }
+
+    /// Tema "NT": a superfície quase preta do Notchn't como tinta sobre o vidro do Dockn't. Sempre escuro,
+    /// como os dois; `blur` diz se há desfoque atrás. O alto contraste continua com as cores do sistema.
+    pub fn nt(self, blur: bool) -> Self {
+        if self.mode == Mode::HighContrast {
+            return self;
+        }
+        Self {
+            surface_top: [0x14, 0x15, 0x1A],
+            surface_bottom: [0x0C, 0x0C, 0x10],
+            text: [0xFF, 0xFF, 0xFF],
+            text_secondary: [0xC6, 0xC9, 0xD2],
+            surface_alpha: if blur { NT_ALPHA } else { NT_ALPHA_SOLID },
+            accents: [[0x7E, 0xBB, 0xFF], [0xFF, 0x9E, 0x8A], [0x5E, 0xE0, 0x9A], [0xC6, 0xB0, 0xFF]],
+            nt: true,
+            ..Self::dark()
+        }
+    }
+
+    /// Sobre um vidro colorido pelo conteúdo, o texto de apoio clareia para continuar legível.
+    pub fn on_tint(mut self) -> Self {
+        self.text_secondary = [0xE4, 0xE8, 0xF2];
+        self
+    }
+
+    /// O cartão precisa do desfoque atrás dele?
+    pub fn wants_blur(&self) -> bool {
+        self.nt && self.surface_alpha < NT_ALPHA_SOLID
+    }
+
+    /// Para janelas sem desfoque próprio (menus, doca, alças): o tema "NT" fica quase opaco.
+    pub fn solid(mut self) -> Self {
+        if self.nt {
+            self.surface_alpha = NT_ALPHA_SOLID;
+        }
+        self
+    }
+
+    /// Cor cheia dos discos do tema "NT" (símbolo branco por cima).
+    pub fn disc(&self, role: pod_model::view::Role, accent: Rgb) -> Rgb {
+        use pod_model::view::Role::*;
+        let c = match role {
+            Accent => accent.map(|v| (v as f32 * 0.72) as u8),
+            Blue => [0x0A, 0x7A, 0xF0],
+            Indigo => [0x6A, 0x62, 0xF2],
+            Orange | Warning => [0xE8, 0x7A, 0x0C],
+            Pink => [0xF0, 0x32, 0x5C],
+            Red | Danger => [0xEE, 0x3E, 0x34],
+            Clay => [0xD0, 0x6A, 0x46],
+            Cyan => [0x16, 0x9A, 0xD0],
+            Positive => [0x1F, 0xA8, 0x50],
+            _ => self.role_rgb(role, accent).map(|v| (v as f32 * 0.45) as u8),
+        };
+        mix_gray(c, self.mute)
     }
 
     /// Tokens do tema "Pontos" para uma superfície: preto, branco e um único laranja. É o cartão que
@@ -359,6 +429,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Mesma regra do Dockn't: 4,5:1 no texto principal e 3:1 no de apoio, com branco ou preto puros atrás.
+    #[test]
+    fn nt_is_readable_on_any_backdrop() {
+        use pod_model::view::Role::*;
+        for th in [Theme::dark().nt(true), Theme::light().nt(false)] {
+            assert_eq!(th.mode, Mode::Dark);
+            for backdrop in [[0, 0, 0], [255, 255, 255], [128, 128, 128]] {
+                for surface in [th.surface_top, th.surface_bottom] {
+                    let bg = th.surface_over(surface, backdrop);
+                    assert!(contrast(th.text, bg) >= 4.5, "texto sobre {backdrop:?}: {:.2}", contrast(th.text, bg));
+                    for accent in th.accents {
+                        for role in [Secondary, Accent, Positive, Warning, Danger, Red] {
+                            let got = contrast(th.role_rgb(role, accent), bg);
+                            assert!(got >= 3.0, "{role:?} sobre {backdrop:?}: {got:.2}");
+                        }
+                    }
+                }
+            }
+            for role in [Blue, Indigo, Orange, Pink, Red, Clay, Cyan, Positive, Secondary] {
+                assert!(contrast([255, 255, 255], th.disc(role, th.accents[0])) >= 2.7, "{role:?}");
+            }
+        }
+        let hc = Theme::high_contrast([0, 0, 0], [255, 255, 255], [0, 255, 0], [0, 255, 255], [0, 0, 0]);
+        assert_eq!(hc.clone().nt(true), hc);
     }
 
     #[test]

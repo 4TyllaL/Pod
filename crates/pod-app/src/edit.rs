@@ -183,12 +183,12 @@ pub struct Studio {
 }
 
 impl Studio {
-    pub fn new(gfx: &Gfx) -> Self {
+    pub fn new(gfx: &Gfx, nt: bool) -> Self {
         let mut items = Vec::new();
         for (type_id, name) in crate::widgets::catalog() {
             let Some((shape, view)) = crate::gallery::preview(&type_id) else { continue };
             let s = shape.size_dip();
-            let laid = layout(&view, Rect::new(0.0, 0.0, s.w, s.h), &DwMeasure(gfx));
+            let laid = layout(&view, Rect::new(0.0, 0.0, s.w, s.h), &DwMeasure(gfx, nt));
             let accent = crate::widgets::accent_for(&type_id).unwrap_or(0);
             let cat = crate::widgets::category_of(&type_id);
             let haystack = pod_model::search::fold(&format!("{name} {}", crate::widgets::CATEGORIES[cat]));
@@ -449,7 +449,7 @@ pub fn paint_studio(ctx: &ID2D1DeviceContext, gfx: &Gfx, s: &Studio, th: &Theme)
     let dark = th.mode == theme::Mode::Dark;
     let hc = th.mode == theme::Mode::HighContrast;
     let accent = th.accent(0);
-    let panel = PaintStyle { theme: th, accent };
+    let panel = PaintStyle { theme: th, accent, primary: None };
     let ink = th.text;
     let soft = th.text_secondary;
     let tint = |a_light: f32, a_dark: f32| if dark { a_dark } else { a_light };
@@ -546,7 +546,7 @@ pub fn paint_studio(ctx: &ID2D1DeviceContext, gfx: &Gfx, s: &Studio, th: &Theme)
             let k = ((CARD_W - 32.0) / w).min((PREVIEW_H - 24.0) / h).min(1.0);
             let (px, py) = (r.x + (r.w - w * k) / 2.0, r.y + 14.0 + (PREVIEW_H - 18.0 - h * k) / 2.0);
             ctx.SetTransform(&Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: px, M32: py });
-            let st = PaintStyle { theme: th, accent: th.accent(item.accent) };
+            let st = PaintStyle { theme: th, accent: th.accent(item.accent), primary: None };
             render::paint_tile_background(ctx, (w, h), &st)?;
             render::paint_view(ctx, gfx, &item.view, &item.laid, &st)?;
             ctx.SetTransform(&Matrix3x2::identity());
@@ -600,7 +600,7 @@ pub fn open(shell: &Rc<Shell>) -> Option<HWND> {
         };
         let _ = RegisterClassExW(&class);
 
-        let mut studio = Studio::new(&shell.gfx());
+        let mut studio = Studio::new(&shell.gfx(), shell.nt());
         studio.glass = shell.glass();
         studio.internet = shell.internet();
         let dpi = GetDpiForSystem();
@@ -653,7 +653,7 @@ fn paint(hwnd: HWND) {
         let Some(g) = gallery(hwnd) else { return };
         let shell = g.shell.clone();
         let gfx = shell.gfx();
-        let theme = shell.theme();
+        let theme = shell.theme().solid();
         let Some(surface) = &g.surface else { return };
         let result = surface.draw_custom(g.dpi, |ctx| paint_studio(ctx, &gfx, &g.studio, &theme));
         if let Err(e) = result {

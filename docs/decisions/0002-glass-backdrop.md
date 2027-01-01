@@ -53,3 +53,15 @@ contraste e "efeitos de transparência" desligados, orçamentos de D8 (40 janela
 B é barato e reversível; A é o único caminho para "vidro de verdade" mas tem incertezas reais de janela
 (recorte, foco) que só se resolvem medindo em hardware. Por isso o experimento A vem depois de B e depois de
 fechar o portão de 40 janelas.
+
+## 7. Atualização de 01/01/2027: desfoque real no tema "NT"
+
+O dono pediu vidro de verdade no tema que combina com o Dockn't e o Notchn't. Em vez da opção A, foi usado o
+pincel "host backdrop" de `Windows.UI.Composition`, na mesma janela e abaixo do desenho (`glass.rs`). Ele
+respeita cantos arredondados e não depende do foco, as duas incertezas da opção A. O item "Vidro (translúcido)"
+continua sendo a opção B, sem desfoque.
+
+Conferido ao vivo (Windows 11, 100%, build de debug, 10 cartões): o desfoque acompanha o fundo em movimento.
+Parado, o processo usou 47 ms de CPU em 8 s.
+
+**Não verificado:** 40 cartões, custo de GPU, outras escalas de DPI, vários monitores, suspensão e Windows 10.

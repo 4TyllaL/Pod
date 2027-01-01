@@ -127,6 +127,8 @@ pub enum Kind {
     Plate { fill: Fill, radius: f32, pad: f32, child: Box<Node> },
     Text { text: String, style: TextStyle, role: Role, align: Align, max_lines: u8 },
     Icon { glyph: char, size: f32, role: Role },
+    /// Símbolo que identifica o widget no cabeçalho: um ícone solto, ou um disco colorido no tema "NT".
+    Badge { glyph: char, size: f32, role: Role },
     Ring { value: f32, size: f32, thickness: f32, role: Role },
     Bar { value: f32, thickness: f32, role: Role },
     /// Barra em segmentos iguais (meses do ano): `value` (0..1) enche da esquerda, o último parcialmente.
@@ -289,6 +291,10 @@ pub enum Surface {
 pub struct View {
     pub root: Node,
     pub surface: Surface,
+    /// Cor do conteúdo (topo, base) que tinge o vidro do tema "NT"; os outros temas ignoram.
+    pub tint: Option<[[u8; 3]; 2]>,
+    /// Os botões são itens equivalentes (atalhos, favoritos): nenhum é a ação principal.
+    pub peers: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -304,12 +310,24 @@ pub enum ViewError {
 
 impl View {
     pub fn new(root: Node) -> Self {
-        Self { root, surface: Surface::Theme }
+        Self { root, surface: Surface::Theme, tint: None, peers: false }
     }
 
     /// A mesma view sobre uma superfície do tema "Pontos".
     pub fn on_dots(mut self, tone: Tone, full: bool) -> Self {
         self.surface = Surface::Dots { tone, full };
+        self
+    }
+
+    /// A mesma view com a cor do conteúdo, para o vidro do tema "NT".
+    pub fn tinted(mut self, top: [u8; 3], bottom: [u8; 3]) -> Self {
+        self.tint = Some([top, bottom]);
+        self
+    }
+
+    /// A mesma view com botões equivalentes entre si.
+    pub fn with_peers(mut self) -> Self {
+        self.peers = true;
         self
     }
 
@@ -367,7 +385,7 @@ impl View {
                     finite(*pad, "pad")?;
                 }
                 Kind::Text { text, .. } | Kind::Marquee { text, .. } => acc.text += text.len(),
-                Kind::Icon { size, .. } | Kind::Visual { size, .. } => finite(*size, "size")?,
+                Kind::Icon { size, .. } | Kind::Badge { size, .. } | Kind::Visual { size, .. } => finite(*size, "size")?,
                 Kind::Ring { value, size, thickness, .. } => {
                     finite(*value, "value")?;
                     finite(*size, "size")?;

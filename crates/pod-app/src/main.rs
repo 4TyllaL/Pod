@@ -10,6 +10,7 @@ mod edit;
 mod gallery;
 mod claude_usage;
 mod gfx;
+mod glass;
 mod icons;
 mod host;
 mod menu;

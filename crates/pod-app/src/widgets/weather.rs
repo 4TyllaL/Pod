@@ -122,7 +122,27 @@ fn view_for(shape: Shape, state: &WeatherState) -> View {
             }
         }
     };
-    View::new(root.fill())
+    let view = View::new(root.fill());
+    match state {
+        WeatherState::Ready { report, .. } => {
+            let [top, bottom] = sky(report.code, report.is_day);
+            view.tinted(top, bottom)
+        }
+        _ => view,
+    }
+}
+
+/// Cor do céu (topo, base) para o vidro do tema "NT", no mesmo agrupamento de `describe_code`. Escura o
+/// bastante para texto branco.
+fn sky(code: u8, is_day: bool) -> [[u8; 3]; 2] {
+    match describe_code(code, is_day).1 {
+        "\u{2602}" => [[0x2C, 0x48, 0x66], [0x1B, 0x2D, 0x44]],
+        "\u{26a1}" => [[0x3A, 0x34, 0x62], [0x1E, 0x1B, 0x38]],
+        "\u{2744}" => [[0x36, 0x57, 0x79], [0x2A, 0x45, 0x64]],
+        _ if !is_day => [[0x22, 0x26, 0x5C], [0x10, 0x13, 0x34]],
+        "\u{2601}" => [[0x40, 0x56, 0x72], [0x2A, 0x3A, 0x50]],
+        _ => [[0x1A, 0x56, 0xAE], [0x13, 0x42, 0x8A]],
+    }
 }
 
 /// Rótulo curto do 1×1 sem previsão.
@@ -472,6 +492,21 @@ mod tests {
 
     fn with_city(city: &str) -> Box<dyn Widget> {
         create(Some(&Snapshot { version: 1, data: format!("{{\"city\":\"{city}\"}}") })).unwrap()
+    }
+
+    #[test]
+    fn sky_keeps_white_text_legible_even_over_a_white_wallpaper() {
+        use crate::ui::theme::{blend, contrast, Theme};
+        let th = Theme::dark().nt(true).on_tint();
+        for code in [0u8, 2, 3, 61, 71, 95] {
+            for day in [true, false] {
+                for c in sky(code, day) {
+                    let seen = blend(c, [255, 255, 255], crate::render::NT_TINT_ALPHA);
+                    assert!(contrast(th.text, seen) >= 4.5, "{code} {day}: {:.2}", contrast(th.text, seen));
+                    assert!(contrast(th.text_secondary, seen) >= 3.0);
+                }
+            }
+        }
     }
 
     #[test]

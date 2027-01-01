@@ -5,6 +5,7 @@ Formato baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); 
 ## [Não lançado]
 
 ### Adicionado
+- **Tema NT** (opcional, em **Ajustes** no menu da bandeja): vidro com desfoque real do que está atrás do cartão, discos coloridos, luz na borda e números fortes, para combinar com o Dockn't e o Notchn't. Vale para todos os widgets e notas; o visual padrão não muda. Sem suporte no Windows, ou com os efeitos de transparência desligados, o cartão fica quase opaco.
 - **Tema Pontos** (opcional, em **Ajustes** no menu da bandeja): numerais, ícones, anéis e trilhas desenhados em pontos, cartões redondos e em pílula, em preto, branco e o laranja da NTStudio. Vale para Clima, Relógio, Calendário, Bateria, Água e Música; os demais widgets e o visual padrão não mudam.
 
 ## [1.0.0] - 2026-10-21

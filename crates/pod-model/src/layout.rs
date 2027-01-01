@@ -93,7 +93,7 @@ fn natural(n: &Node, max_w: f32, m: &dyn TextMeasure) -> (f32, f32) {
             (w + 2.0 * pad, h + 2.0 * pad)
         }
         Kind::Text { text, style, max_lines, .. } => m.measure(text, *style, Some(max_w), *max_lines),
-        Kind::Icon { size, .. } | Kind::Visual { size, .. } => (*size, *size),
+        Kind::Icon { size, .. } | Kind::Badge { size, .. } | Kind::Visual { size, .. } => (*size, *size),
         Kind::Ring { size, .. } => (*size, *size),
         Kind::Bar { thickness, .. } | Kind::Segments { thickness, .. } => (0.0, *thickness),
         Kind::Rings { size, .. } => (*size, *size),
